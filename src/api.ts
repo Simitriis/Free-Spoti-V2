@@ -51,9 +51,8 @@ export const AudiusSource = {
     return d.filter(t => t.is_streamable !== false).map(toTrack)
   },
   async streamUrl(trackId: string): Promise<string> {
-    const h = await getHost()
     const id = encodeURIComponent(trackId.replace('audius:', ''))
-    return `${h}/v1/tracks/${id}/stream?app_name=${APP}`
+    return `https://api.audius.co/v1/tracks/${id}/stream?app_name=${APP}`
   },
   resetHost() { host = undefined },
 }

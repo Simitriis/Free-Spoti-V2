@@ -31,14 +31,15 @@ export function TrackRow({ t, list, i, onRemove }: { t: Track; list: Track[]; i:
         </span>
         <span className="text-mute text-sm">{fmt(t.duration)}</span>
       </button>
-      {onRemove
-        ? <button onClick={onRemove} aria-label="Remove from playlist" className="px-2 text-mute hover:text-accent">✕</button>
-        : <select aria-label="Add to playlist" value="" className="bg-card text-mute w-14 p-1 rounded"
-            onChange={e => { if (e.target.value) addToPlaylist(e.target.value, t) }}>
-            <option value="">＋</option>
-            {playlists.length === 0 && <option disabled>Create a playlist first</option>}
-            {playlists.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>}
+      <select aria-label="Add to playlist" value="" className="bg-card text-mute w-14 p-1 rounded"
+        onChange={e => { if (e.target.value) addToPlaylist(e.target.value, t) }}>
+        <option value="">＋</option>
+        {playlists.length === 0 && <option disabled>Create a playlist first</option>}
+        {playlists.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      {onRemove && (
+        <button onClick={onRemove} aria-label={`Remove ${t.title}`} className="px-2 text-red-400 hover:text-red-300">✕</button>
+      )}
     </li>
   )
 }
@@ -46,13 +47,16 @@ export function TrackRow({ t, list, i, onRemove }: { t: Track; list: Track[]; i:
 export function Library() {
   const tracks = useStore(s => s.tracks) ?? EMPTY_TRACKS
   const addFiles = useStore(s => s.addFiles)
+  const removeTrack = useStore(s => s.removeTrack)
   return (
     <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles([...e.dataTransfer.files]) }}>
       <h1 className="text-5xl font-black tracking-tight mb-4">Your Library</h1>
       <label className="card inline-block cursor-pointer mb-6">Add audio files
         <input type="file" accept="audio/*" multiple hidden onChange={e => e.target.files && addFiles([...e.target.files])} /></label>
       {tracks.length === 0 && <p className="text-mute">No local files yet. Use Search to stream music.</p>}
-      <ul>{tracks.map((t, i) => <TrackRow key={t.id} t={t} list={tracks} i={i} />)}</ul>
+      <ul>{tracks.map((t, i) => (
+        <TrackRow key={t.id} t={t} list={tracks} i={i} onRemove={() => removeTrack(t.id)} />
+      ))}</ul>
     </div>
   )
 }
@@ -99,7 +103,7 @@ export function Search() {
       <h1 className="text-5xl font-black tracking-tight mb-4">Search</h1>
       <input value={q} onChange={e => setQ(e.target.value)} placeholder="Songs, artists…" aria-label="Search" autoFocus
         className="w-full bg-card p-3 rounded-full mb-4" />
-      {(err || error) && <p className="text-red-400 mb-3">{err || error}</p>}
+      {(err || error) && <p className="text-red-400 mb-3 break-all">{err || error}</p>}
       {busy && <p className="text-mute mb-3">Searching…</p>}
       {artists.length > 0 && <>
         <h2 className="text-xl font-bold mb-2">Artists</h2>
@@ -133,7 +137,7 @@ export function Playlists() {
     <div>
       <button onClick={() => setOpen(null)} className="text-mute mb-2">← All playlists</button>
       <h1 className="text-5xl font-black tracking-tight mb-4">{p.name}</h1>
-      {error && <p className="text-red-400 mb-3">{error}</p>}
+      {error && <p className="text-red-400 mb-3 break-all">{error}</p>}
       <div className="flex gap-2 mb-4">
         <button disabled={pTracks.length === 0} onClick={() => play(0, pTracks)} className="px-4 py-2 rounded-full bg-accent text-black disabled:opacity-40">▶ Play</button>
         <button onClick={() => { deletePlaylist(p.id); setOpen(null) }} className="px-4 py-2 rounded-full border border-mute">Delete</button>

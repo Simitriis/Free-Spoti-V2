@@ -10,41 +10,70 @@ export const dbp = openDB('tunes', 1, {
 
 const MIME: Record<string, string> = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav',
-  ogg: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
+  ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm',
 }
 const ext = (n: string) => n.split('.').pop()?.toLowerCase() ?? ''
-const isAudio = (f: File) => f.type.startsWith('audio/') || ext(f.name) in MIME
+const isAudio = (f: File) => f.type.startsWith('audio/') || ext(f.name) in MIME || f.type === ''
+const mimeOf = (f: File) => MIME[ext(f.name)] ?? (f.type.startsWith('audio/') ? f.type : 'audio/mpeg')
 
-async function readDuration(blob: Blob): Promise<number> {
+async function viaElement(blob: Blob): Promise<number> {
   const url = URL.createObjectURL(blob)
   try {
-    const d = await new Promise<number>(res => {
+    return await new Promise<number>(res => {
       const a = new Audio()
       a.preload = 'metadata'
-      const done = (v: number) => { clearTimeout(timer); res(v) }
-      const timer = setTimeout(() => done(0), 6000)
-      a.onloadedmetadata = () => done(isFinite(a.duration) ? a.duration : 0)
-      a.onerror = () => done(0)
+      let done = false
+      const fin = (v: number) => {
+        if (done) return
+        done = true
+        clearTimeout(tm)
+        a.removeAttribute('src')
+        a.load()
+        res(v)
+      }
+      const tm = setTimeout(() => fin(0), 7000)
+      a.onerror = () => fin(0)
+      a.onloadedmetadata = () => {
+        if (isFinite(a.duration) && a.duration > 0) return fin(a.duration)
+        a.ontimeupdate = () => { if (isFinite(a.duration) && a.duration > 0) fin(a.duration) }
+        a.currentTime = 1e101
+      }
       a.src = url
     })
-    if (d > 0) return d
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+async function viaDecode(buf: ArrayBuffer): Promise<number> {
   try {
     const Ctx = window.AudioContext || (window as any).webkitAudioContext
     const ctx = new Ctx()
-    const buf = await ctx.decodeAudioData(await blob.arrayBuffer())
+    const b = await ctx.decodeAudioData(buf.slice(0))
     ctx.close()
-    return buf.duration || 0
+    return b.duration || 0
   } catch {
     return 0
   }
 }
 
-async function readTags(blob: Blob): Promise<{ title?: string; artist?: string; album?: string }> {
+function viaMp3(b: Uint8Array): number {
+  let i = 0
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) i = 10 + ((b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9])
+  const V1 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+  const V2 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+  for (let n = i; n < Math.min(b.length - 4, i + 65536); n++) {
+    if (b[n] !== 0xff || (b[n + 1] & 0xe0) !== 0xe0) continue
+    const ver = (b[n + 1] >> 3) & 3, layer = (b[n + 1] >> 1) & 3, idx = b[n + 2] >> 4
+    if (layer !== 1 || ver === 1 || idx === 0 || idx === 15) continue
+    const kbps = (ver === 3 ? V1 : V2)[idx]
+    return ((b.length - n) * 8) / (kbps * 1000)
+  }
+  return 0
+}
+
+function readTags(b: Uint8Array): { title?: string; artist?: string; album?: string } {
   try {
-    const b = new Uint8Array(await blob.slice(0, 262144).arrayBuffer())
     if (String.fromCharCode(b[0], b[1], b[2]) !== 'ID3') return {}
     const v = b[3]
     const size = (b[6] << 21) | (b[7] << 14) | (b[8] << 7) | b[9]
@@ -70,24 +99,44 @@ async function readTags(blob: Blob): Promise<{ title?: string; artist?: string; 
   }
 }
 
-export const LocalFileSource: TrackSource & { remove(id: string): Promise<void> } = {
+async function toBlob(r: any): Promise<Blob | undefined> {
+  if (r.buf) return new Blob([r.buf], { type: r.mime || 'audio/mpeg' })
+  if (r.blob) {
+    try {
+      const ab = await r.blob.arrayBuffer()
+      return new Blob([ab], { type: r.blob.type?.startsWith('audio/') ? r.blob.type : 'audio/mpeg' })
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+export const LocalFileSource: TrackSource & {
+  remove(id: string): Promise<void>
+  updateDuration(id: string, d: number): Promise<void>
+} = {
   async add(files) {
+    const db = await dbp
     const out: Track[] = []
     for (const f of files.filter(isAudio)) {
-      const mime = f.type.startsWith('audio/') ? f.type : MIME[ext(f.name)] ?? 'audio/mpeg'
-      const blob = new Blob([f], { type: mime })
+      const buf = await f.arrayBuffer()
+      const bytes = new Uint8Array(buf)
+      const mime = mimeOf(f)
+      const blob = new Blob([buf], { type: mime })
       const name = f.name.replace(/\.[^.]+$/, '')
       const [fa, ft] = name.includes(' - ') ? name.split(' - ', 2) : ['Unknown artist', name]
-      const tags = await readTags(blob)
+      const tags = readTags(bytes)
+      const duration = (await viaElement(blob)) || (await viaDecode(buf)) || viaMp3(bytes)
       const t: Track = {
         id: crypto.randomUUID(),
         title: tags.title || ft,
         artist: tags.artist || fa,
         album: tags.album || 'Local files',
-        duration: await readDuration(blob),
+        duration,
         source: 'local',
       }
-      await (await dbp).put('files', { track: t, blob }, t.id)
+      await db.put('files', { track: t, buf, mime }, t.id)
       out.push(t)
     }
     return out
@@ -96,20 +145,26 @@ export const LocalFileSource: TrackSource & { remove(id: string): Promise<void> 
     const db = await dbp
     const out: Track[] = []
     for (const r of await db.getAll('files')) {
-      let t = r.track as Track
-      if (!(t.duration > 0) && r.blob) {
-        const d = await readDuration(r.blob)
-        if (d > 0) { t = { ...t, duration: d }; await db.put('files', { ...r, track: t }, t.id) }
+      if (!r.buf && r.blob) {
+        try {
+          r.buf = await r.blob.arrayBuffer()
+          r.mime = r.blob.type?.startsWith('audio/') ? r.blob.type : 'audio/mpeg'
+          delete r.blob
+          await db.put('files', r, r.track.id)
+        } catch { /* keep old record */ }
       }
-      out.push(t)
+      out.push(r.track as Track)
     }
     return out
   },
   async blob(id) {
     const r = await (await dbp).get('files', id)
-    if (!r?.blob) return undefined
-    const b: Blob = r.blob
-    return b.type.startsWith('audio/') ? b : new Blob([b], { type: 'audio/mpeg' })
+    return r ? toBlob(r) : undefined
+  },
+  async updateDuration(id, d) {
+    const db = await dbp
+    const r = await db.get('files', id)
+    if (r) await db.put('files', { ...r, track: { ...r.track, duration: d } }, id)
   },
   async remove(id) {
     await (await dbp).delete('files', id)

@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware'
 import { engine } from './audio'
+import { AudiusSource } from './api'
 import { dbp, LocalFileSource } from './sources'
-import type { Profile, Repeat, Settings, Track } from './types'
+import type { Playlist, Profile, Repeat, Settings, Track } from './types'
 
 const idbStorage: StateStorage = {
   getItem: async k => (await (await dbp).get('kv', k)) ?? null,
@@ -15,35 +16,70 @@ const presets: Profile[] = [
   { id: 'workout', name: 'Workout', settings: { ...base, accent: '#ff5722', eq: [5, 4, 2, 0, 0, 1, 2, 3, 3, 2] } },
   { id: 'night', name: 'Late Night', settings: { ...base, theme: 'oled', volume: 0.4, eq: [2, 2, 1, 0, 0, 0, -1, -2, -2, -3] } },
 ]
+
+const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+const fixSettings = (s: unknown): Settings => {
+  const m = { ...base, ...((s && typeof s === 'object' ? s : {}) as Partial<Settings>) }
+  if (!Array.isArray(m.eq) || m.eq.length !== 10) m.eq = Array(10).fill(0)
+  return m
+}
+const fixTrack = (t: any): Track | null =>
+  t && typeof t === 'object' && typeof t.id === 'string'
+    ? { ...t, title: t.title ?? 'Untitled', artist: t.artist ?? 'Unknown artist', album: t.album ?? '', duration: Number(t.duration) || 0 }
+    : null
+const fixPlaylists = (v: unknown): Playlist[] =>
+  arr<any>(v)
+    .filter(p => p && typeof p.id === 'string')
+    .map(p => ({ id: p.id, name: p.name ?? 'Playlist', tracks: arr<any>(p.tracks).map(fixTrack).filter((t): t is Track => !!t) }))
+
 interface S {
-  tracks: Track[]; queue: string[]; idx: number; playing: boolean; repeat: Repeat; shuffle: boolean
+  tracks: Track[]; queue: Track[]; idx: number; playing: boolean; repeat: Repeat; shuffle: boolean; error: string
+  playlists: Playlist[]
   settings: Settings; profiles: Profile[]; activeProfile: string
   load(): Promise<void>; addFiles(f: File[]): Promise<void>
-  play(i: number, q?: string[]): Promise<void>; toggle(): void; next(): void; prev(): void
+  play(i: number, q?: Track[]): Promise<void>; toggle(): void; next(): void; prev(): void
   cycleRepeat(): void; toggleShuffle(): void
+  createPlaylist(name: string): void; deletePlaylist(id: string): void
+  addToPlaylist(pid: string, t: Track): void; removeFromPlaylist(pid: string, tid: string): void
   set(p: Partial<Settings>): void; saveProfile(n: string): void; useProfile(id: string): void
 }
 export const useStore = create<S>()(persist((set, get) => ({
-  tracks: [], queue: [], idx: -1, playing: false, repeat: 'off', shuffle: false,
-  settings: base, profiles: presets, activeProfile: 'focus',
-  async load() { set({ tracks: await LocalFileSource.list() }) },
-  async addFiles(f) { const t = await LocalFileSource.add(f); set(s => ({ tracks: [...s.tracks, ...t] })) },
+  tracks: [], queue: [], idx: -1, playing: false, repeat: 'off', shuffle: false, error: '',
+  playlists: [], settings: base, profiles: presets, activeProfile: 'focus',
+  async load() { set({ tracks: arr<Track>(await LocalFileSource.list()) }) },
+  async addFiles(f) { const t = await LocalFileSource.add(f); set(s => ({ tracks: [...(s.tracks ?? []), ...t] })) },
   async play(i, q) {
-    const queue = q ?? get().queue; const id = queue[i]; if (!id) return
-    const b = await LocalFileSource.blob(id); if (!b) return
-    set({ queue, idx: i, playing: true })
+    const queue = q ?? get().queue ?? []; const t = queue[i]; if (!t) return
+    set({ queue, idx: i, playing: true, error: '' })
     engine.el.playbackRate = get().settings.speed; engine.setEq(get().settings.eq)
-    await engine.play(b)
+    try {
+      if (t.source === 'audius') await engine.playUrl(await AudiusSource.streamUrl(t.id))
+      else {
+        const b = await LocalFileSource.blob(t.id)
+        if (!b) throw new Error('local file missing')
+        await engine.play(b)
+      }
+    } catch (e) {
+      set({ playing: false, error: 'Could not play: ' + (e as Error).message })
+    }
   },
   toggle() { const { playing } = get(); playing ? engine.el.pause() : engine.el.play(); set({ playing: !playing }) },
   next() {
-    const { queue, idx, repeat, shuffle } = get(); if (!queue.length) return
+    const { queue, idx, repeat, shuffle } = get(); if (!queue?.length) return
     const n = shuffle ? Math.floor(Math.random() * queue.length) : idx + 1
     if (n >= queue.length) { if (repeat === 'all') get().play(0); else set({ playing: false }) } else get().play(n)
   },
   prev() { if (engine.el.currentTime > 3) engine.el.currentTime = 0; else get().play(Math.max(0, get().idx - 1)) },
   cycleRepeat() { set(s => ({ repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off' })) },
   toggleShuffle() { set(s => ({ shuffle: !s.shuffle })) },
+  createPlaylist(name) { set(s => ({ playlists: [...(s.playlists ?? []), { id: crypto.randomUUID(), name, tracks: [] }] })) },
+  deletePlaylist(id) { set(s => ({ playlists: (s.playlists ?? []).filter(p => p.id !== id) })) },
+  addToPlaylist(pid, t) {
+    set(s => ({ playlists: (s.playlists ?? []).map(p => p.id === pid && !(p.tracks ?? []).some(x => x.id === t.id) ? { ...p, tracks: [...(p.tracks ?? []), t] } : p) }))
+  },
+  removeFromPlaylist(pid, tid) {
+    set(s => ({ playlists: (s.playlists ?? []).map(p => p.id === pid ? { ...p, tracks: (p.tracks ?? []).filter(x => x.id !== tid) } : p) }))
+  },
   set(p) {
     const settings = { ...get().settings, ...p }; set({ settings })
     if (p.eq) engine.setEq(p.eq); if (p.speed) engine.el.playbackRate = p.speed
@@ -51,11 +87,30 @@ export const useStore = create<S>()(persist((set, get) => ({
   },
   saveProfile(name) {
     const p: Profile = { id: crypto.randomUUID(), name, settings: get().settings }
-    set(s => ({ profiles: [...s.profiles, p], activeProfile: p.id }))
+    set(s => ({ profiles: [...(s.profiles ?? []), p], activeProfile: p.id }))
   },
-  useProfile(id) { const p = get().profiles.find(p => p.id === id); if (p) { set({ activeProfile: id }); get().set(p.settings) } },
-}), { name: 'tunes', storage: createJSONStorage(() => idbStorage), partialize: s => ({ settings: s.settings, profiles: s.profiles, activeProfile: s.activeProfile, repeat: s.repeat, shuffle: s.shuffle }) }))
+  useProfile(id) { const p = (get().profiles ?? []).find(p => p.id === id); if (p) { set({ activeProfile: id }); get().set(p.settings) } },
+}), {
+  name: 'tunes', storage: createJSONStorage(() => idbStorage),
+  partialize: s => ({ settings: s.settings, profiles: s.profiles, activeProfile: s.activeProfile, repeat: s.repeat, shuffle: s.shuffle, playlists: s.playlists }),
+  merge: (persisted, current) => {
+    const p = (persisted && typeof persisted === 'object' ? persisted : {}) as Partial<S>
+    const profiles = arr<Profile>(p.profiles).filter(x => x && typeof x.id === 'string').map(x => ({ ...x, name: x.name ?? 'Profile', settings: fixSettings(x.settings) }))
+    return {
+      ...current,
+      settings: fixSettings(p.settings),
+      profiles: profiles.length ? profiles : presets,
+      activeProfile: typeof p.activeProfile === 'string' ? p.activeProfile : current.activeProfile,
+      repeat: p.repeat === 'all' || p.repeat === 'one' ? p.repeat : 'off',
+      shuffle: !!p.shuffle,
+      playlists: fixPlaylists(p.playlists),
+    }
+  },
+}))
 
 engine.el.addEventListener('ended', () => {
   const s = useStore.getState(); if (s.repeat === 'one') s.play(s.idx); else s.next()
+})
+engine.el.addEventListener('error', () => {
+  if (engine.el.src) useStore.setState({ playing: false, error: 'Stream failed to load. Try another track.' })
 })

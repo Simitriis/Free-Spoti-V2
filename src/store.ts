@@ -51,15 +51,25 @@ export const useStore = create<S>()(persist((set, get) => ({
   async play(i, q) {
     const queue = q ?? get().queue ?? []; const t = queue[i]; if (!t) return
     set({ queue, idx: i, playing: true, error: '' })
-    engine.el.playbackRate = get().settings.speed; engine.setEq(get().settings.eq)
+    engine.el.playbackRate = get().settings.speed
+    engine.el.volume = get().settings.volume
+    const stale = () => get().queue[get().idx]?.id !== t.id
     try {
-      if (t.source === 'audius') await engine.playUrl(await AudiusSource.streamUrl(t.id))
-      else {
+      if (t.source === 'audius') {
+        try {
+          await engine.playUrl(await AudiusSource.streamUrl(t.id))
+        } catch (e) {
+          if (stale()) return
+          AudiusSource.resetHost()
+          await engine.playUrl(await AudiusSource.streamUrl(t.id))
+        }
+      } else {
         const b = await LocalFileSource.blob(t.id)
         if (!b) throw new Error('local file missing')
         await engine.play(b)
       }
     } catch (e) {
+      if (stale()) return
       set({ playing: false, error: 'Could not play: ' + (e as Error).message })
     }
   },
@@ -82,7 +92,7 @@ export const useStore = create<S>()(persist((set, get) => ({
   },
   set(p) {
     const settings = { ...get().settings, ...p }; set({ settings })
-    if (p.eq) engine.setEq(p.eq); if (p.speed) engine.el.playbackRate = p.speed
+    if (p.speed) engine.el.playbackRate = p.speed
     if (p.volume !== undefined) engine.el.volume = p.volume
   },
   saveProfile(name) {

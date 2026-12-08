@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Route, Routes } from 'react-router-dom'
 import { engine, BANDS } from './audio'
 import { useStore } from './store'
-import { Art, Home, Icon, Library, Search, SettingsPage, fmt } from './Browse'
+import { LocalFileSource } from './sources'
+import { Art, Home, Icon, Library, Search, SettingsPage, fmt, toggleLike, useColor, useLiked } from './Browse'
 import type { Settings } from './types'
 
-const THEMES = { dark: ['#0b0b0e', '#16161c', '#f4f4f5', '#9a9aa5'], light: ['#f6f6f8', '#fff', '#111', '#666'], oled: ['#000', '#0c0c0c', '#f4f4f5', '#8a8a93'] }
+const THEMES = { dark: ['#121212', '#1c1c1f', '#f4f4f5', '#a7a7ad'], light: ['#f6f6f8', '#fff', '#111', '#666'], oled: ['#000', '#0c0c0c', '#f4f4f5', '#8a8a93'] }
 const PAD = { compact: '.5rem', comfortable: '1rem', spacious: '1.5rem' }
 
 function Slider({ label, ...p }: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
@@ -72,61 +73,98 @@ function Player() {
   const [open, setOpen] = useState(false)
   const pos = usePos()
   const t = queue?.[idx]
-  if (!t) return null
-  const d = t.duration > 0 ? t.duration : isFinite(engine.el.duration) ? engine.el.duration : 0
-  const btn = 'p-2'
+  const color = useColor(t?.art, t?.title ?? '')
+  const liked = useLiked(t)
 
-  if (open) return (
-    <div className="fixed inset-0 z-50 flex flex-col gap-4 p-6 overflow-y-auto" style={{ background: 'var(--bg)' }}>
-      <button onClick={() => setOpen(false)} aria-label="Close now playing" className="self-start"><Icon n="down" s={28} /></button>
-      <Art src={t.art} seed={t.title} cls="w-full aspect-square rounded-lg" />
-      <div><h2 className="text-2xl font-bold truncate">{t.title}</h2><p className="text-mute truncate">{t.artist}</p></div>
-      <div>
-        <input type="range" aria-label="Seek" className="w-full accent-[var(--accent)]" min={0} max={d || 1} step={0.5} value={Math.min(pos, d || 1)} onChange={e => (engine.el.currentTime = +e.target.value)} />
-        <div className="flex justify-between text-xs text-mute"><span>{fmt(pos)}</span><span>{fmt(d)}</span></div>
-      </div>
-      <div className="flex items-center justify-between px-2">
-        <button className={`${btn} ${shuffle ? 'text-accent' : ''}`} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}><Icon n="shuffle" /></button>
-        <button className={btn} aria-label="Previous" onClick={prev}><Icon n="prev" s={30} /></button>
-        <button aria-label={playing ? 'Pause' : 'Play'} onClick={toggle} className="w-16 h-16 rounded-full bg-fg text-bg flex items-center justify-center"><Icon n={playing ? 'pause' : 'play'} s={30} /></button>
-        <button className={btn} aria-label="Next" onClick={next}><Icon n="next" s={30} /></button>
-        <button className={`${btn} ${repeat !== 'off' ? 'text-accent' : ''}`} aria-label={`Repeat ${repeat}`} onClick={cycleRepeat}>
-          <Icon n="repeat" />{repeat === 'one' && <span className="text-xs absolute">1</span>}</button>
-      </div>
-      <label className="flex items-center gap-3 text-sm text-mute">Volume
-        <input type="range" aria-label="Volume" className="flex-1 accent-[var(--accent)]" min={0} max={1} step={0.01} value={settings.volume} onChange={e => set({ volume: +e.target.value })} /></label>
-    </div>
-  )
+  useEffect(() => {
+    const fix = () => {
+      const d = engine.el.duration
+      const st = useStore.getState()
+      const cur = st.queue[st.idx]
+      if (cur && cur.source !== 'audius' && !(cur.duration > 0) && isFinite(d) && d > 0) {
+        LocalFileSource.updateDuration(cur.id, d)
+        useStore.setState(s => ({
+          tracks: s.tracks.map(x => (x.id === cur.id ? { ...x, duration: d } : x)),
+          queue: s.queue.map(x => (x.id === cur.id ? { ...x, duration: d } : x)),
+        }))
+      }
+    }
+    engine.el.addEventListener('durationchange', fix)
+    engine.el.addEventListener('loadedmetadata', fix)
+    return () => { engine.el.removeEventListener('durationchange', fix); engine.el.removeEventListener('loadedmetadata', fix) }
+  }, [])
+
+  if (!t) return null
+  const live = engine.el.duration
+  const d = t.duration > 0 ? t.duration : isFinite(live) ? live : 0
+  const pct = d ? Math.min(100, (pos / d) * 100) : 0
+  const ctl = 'p-2 active:scale-90 hover:scale-110 transition-transform'
 
   return (
-    <div className="fixed inset-x-0 z-30 px-2" style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}>
-      <div className="relative flex items-center gap-3 rounded-lg p-2" style={{ background: 'var(--card)' }}>
-        <button className="flex items-center gap-3 flex-1 min-w-0 text-left" onClick={() => setOpen(true)} aria-label="Open now playing">
-          <Art src={t.art} seed={t.title} cls="w-10 h-10 rounded" />
-          <span className="min-w-0"><b className="block truncate text-sm">{t.title}</b><span className="block truncate text-xs text-mute">{t.artist}</span></span>
-        </button>
-        <button onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="p-2"><Icon n={playing ? 'pause' : 'play'} /></button>
-        <div className="absolute left-2 right-2 bottom-0 h-0.5 bg-white/20"><div className="h-full bg-fg" style={{ width: `${d ? Math.min(100, (pos / d) * 100) : 0}%` }} /></div>
+    <>
+      <div className="fixed inset-0 z-50 flex flex-col gap-5 p-6 overflow-y-auto text-white"
+        aria-hidden={!open}
+        style={{
+          background: `linear-gradient(to bottom, ${color}, #121212 88%)`,
+          transform: open ? 'translateY(0)' : 'translateY(100%)',
+          visibility: open ? 'visible' : 'hidden',
+          transition: `transform .35s cubic-bezier(.2,.8,.2,1), visibility 0s linear ${open ? '0s' : '.35s'}`,
+        }}>
+        <div className="flex items-center justify-between">
+          <button onClick={() => setOpen(false)} aria-label="Close now playing" className="p-1 active:scale-90 transition-transform"><Icon n="down" s={30} /></button>
+          <span className="text-sm font-semibold">Now playing</span>
+          <span className="w-8" />
+        </div>
+        <Art src={t.art} seed={t.title} cls="w-full aspect-square rounded-lg shadow-2xl" />
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1"><h2 className="text-2xl font-bold truncate">{t.title}</h2><p className="text-white/70 truncate">{t.artist}</p></div>
+          <button onClick={() => toggleLike(t)} aria-label={liked ? 'Unlike' : 'Like'} aria-pressed={liked} className={`p-2 active:scale-90 transition-transform ${liked ? 'text-accent' : ''}`}><Icon n="heart" s={28} fill={liked} /></button>
+        </div>
+        <div>
+          <input type="range" aria-label="Seek" className="w-full accent-white" min={0} max={d || 1} step={0.5} value={Math.min(pos, d || 1)} onChange={e => (engine.el.currentTime = +e.target.value)} />
+          <div className="flex justify-between text-xs text-white/70"><span>{fmt(pos)}</span><span>{fmt(d)}</span></div>
+        </div>
+        <div className="flex items-center justify-between px-1">
+          <button className={`${ctl} ${shuffle ? 'text-accent' : ''}`} aria-label="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}><Icon n="shuffle" s={26} /></button>
+          <button className={ctl} aria-label="Previous" onClick={prev}><Icon n="prev" s={34} /></button>
+          <button aria-label={playing ? 'Pause' : 'Play'} onClick={toggle} className="w-16 h-16 rounded-full bg-white text-black flex items-center justify-center active:scale-90 hover:scale-105 transition-transform"><Icon n={playing ? 'pause' : 'play'} s={32} /></button>
+          <button className={ctl} aria-label="Next" onClick={next}><Icon n="next" s={34} /></button>
+          <button className={`${ctl} relative ${repeat !== 'off' ? 'text-accent' : ''}`} aria-label={`Repeat ${repeat}`} onClick={cycleRepeat}>
+            <Icon n="repeat" s={26} />{repeat === 'one' && <span className="absolute top-1 right-1 text-[10px] font-bold">1</span>}</button>
+        </div>
+        <label className="flex items-center gap-3 text-sm text-white/70">Volume
+          <input type="range" aria-label="Volume" className="flex-1 accent-white" min={0} max={1} step={0.01} value={settings.volume} onChange={e => set({ volume: +e.target.value })} /></label>
       </div>
-    </div>
+
+      <div className="fixed inset-x-0 z-30 px-2" style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}>
+        <div className="relative flex items-center gap-3 rounded-lg px-2 pt-3 pb-2 overflow-hidden text-white shadow-lg" style={{ background: color }}>
+          <div className="absolute top-0 inset-x-0 h-[3px] bg-white/25"><div className="h-full bg-white" style={{ width: `${pct}%` }} /></div>
+          <button className="flex items-center gap-3 flex-1 min-w-0 text-left active:opacity-80 transition-opacity" onClick={() => setOpen(true)} aria-label="Open now playing">
+            <Art src={t.art} seed={t.title} cls="w-11 h-11 rounded" />
+            <span className="min-w-0"><b className="block truncate text-sm">{t.title}</b><span className="block truncate text-xs text-white/70">{t.artist}</span></span>
+          </button>
+          <button onClick={toggle} aria-label={playing ? 'Pause' : 'Play'} className="p-2 active:scale-90 hover:scale-110 transition-transform"><Icon n={playing ? 'pause' : 'play'} s={28} /></button>
+        </div>
+      </div>
+    </>
   )
 }
 
 function BottomNav() {
   const items: [string, string, string][] = [['/', 'home', 'Home'], ['/search', 'search', 'Search'], ['/library', 'library', 'Your Library'], ['/settings', 'settings', 'Settings']]
   return (
-    <nav aria-label="Main" className="fixed bottom-0 inset-x-0 z-40 flex backdrop-blur-xl border-t border-white/10"
-      style={{ background: 'color-mix(in srgb, var(--bg) 94%, transparent)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <nav aria-label="Main" className="fixed bottom-0 inset-x-0 z-40 flex backdrop-blur-xl"
+      style={{ background: 'color-mix(in srgb, var(--bg) 96%, transparent)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       {items.map(([to, icon, label]) => (
-        <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `flex-1 h-16 flex flex-col items-center justify-center gap-1 text-[11px] ${isActive ? 'text-fg font-semibold' : 'text-mute'}`}>
-          <Icon n={icon} s={24} />{label}
+        <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `flex-1 h-16 flex flex-col items-center justify-center gap-1 text-[11px] active:scale-90 transition-transform ${isActive ? 'text-fg font-semibold' : 'text-mute'}`}>
+          {({ isActive }) => (<><Icon n={icon} s={26} fill={isActive && icon === 'home'} />{label}</>)}
         </NavLink>))}
     </nav>
   )
 }
 
 export default function App() {
-  const { settings: s, load } = useStore()
+  const { settings: s, load, toggle, next, prev } = useStore()
   useEffect(() => { load() }, [load])
   useEffect(() => {
     const r = document.documentElement.style; const [bg, card, fg, mute] = THEMES[s.theme]
@@ -134,6 +172,17 @@ export default function App() {
     r.setProperty('--accent', s.accent); r.setProperty('--r', s.radius + 'px'); r.setProperty('--fs', s.fontSize + 'px'); r.setProperty('--pad', PAD[s.density])
     engine.el.volume = s.volume
   }, [s])
+  const ref = useRef({ toggle, next, prev }); ref.current = { toggle, next, prev }
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName
+      if (tag === 'INPUT' || tag === 'SELECT') return
+      if (e.code === 'Space') { e.preventDefault(); ref.current.toggle() }
+      if (e.code === 'ArrowRight' && e.shiftKey) ref.current.next()
+      if (e.code === 'ArrowLeft' && e.shiftKey) ref.current.prev()
+    }
+    window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k)
+  }, [])
   return (
     <div className="min-h-screen pb-44">
       <main className="px-4 pt-4 max-w-2xl mx-auto">

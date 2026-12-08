@@ -37,7 +37,8 @@ interface S {
   playlists: Playlist[]
   settings: Settings; profiles: Profile[]; activeProfile: string
   load(): Promise<void>; addFiles(f: File[]): Promise<void>; removeTrack(id: string): Promise<void>
-  play(i: number, q?: Track[]): Promise<void>; toggle(): void; next(): void; prev(): void
+  play(i: number, q?: Track[]): Promise<void>; playPlaylist(playlistTracks: Track[]): Promise<void>
+  toggle(): void; next(): void; prev(): void
   cycleRepeat(): void; toggleShuffle(): void
   createPlaylist(name: string): void; deletePlaylist(id: string): void
   addToPlaylist(pid: string, t: Track): void; removeFromPlaylist(pid: string, tid: string): void
@@ -81,6 +82,11 @@ export const useStore = create<S>()(persist((set, get) => ({
       if (stale()) return
       set({ playing: false, error: 'Could not play: ' + (e as Error).message + (url ? ` [${url}]` : '') })
     }
+  },
+  async playPlaylist(playlistTracks) {
+    const list = arr<Track>(playlistTracks)
+    if (!list.length) return
+    await get().play(0, list)
   },
   toggle() { const { playing } = get(); playing ? engine.el.pause() : engine.el.play(); set({ playing: !playing }) },
   next() {

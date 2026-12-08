@@ -15,7 +15,7 @@ const duration = (url: string) =>
     a.onerror = () => res(0)
   })
 
-export const LocalFileSource: TrackSource = {
+export const LocalFileSource: TrackSource & { remove(id: string): Promise<void> } = {
   async add(files) {
     const out: Track[] = []
     for (const f of files.filter(f => f.type.startsWith('audio/'))) {
@@ -39,5 +39,8 @@ export const LocalFileSource: TrackSource = {
   },
   async blob(id) {
     return (await (await dbp).get('files', id))?.blob
+  },
+  async remove(id) {
+    await (await dbp).delete('files', id)
   },
 }

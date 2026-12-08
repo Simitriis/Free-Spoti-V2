@@ -36,7 +36,7 @@ interface S {
   tracks: Track[]; queue: Track[]; idx: number; playing: boolean; repeat: Repeat; shuffle: boolean; error: string
   playlists: Playlist[]
   settings: Settings; profiles: Profile[]; activeProfile: string
-  load(): Promise<void>; addFiles(f: File[]): Promise<void>
+  load(): Promise<void>; addFiles(f: File[]): Promise<void>; removeTrack(id: string): Promise<void>
   play(i: number, q?: Track[]): Promise<void>; toggle(): void; next(): void; prev(): void
   cycleRepeat(): void; toggleShuffle(): void
   createPlaylist(name: string): void; deletePlaylist(id: string): void
@@ -48,20 +48,29 @@ export const useStore = create<S>()(persist((set, get) => ({
   playlists: [], settings: base, profiles: presets, activeProfile: 'focus',
   async load() { set({ tracks: arr<Track>(await LocalFileSource.list()) }) },
   async addFiles(f) { const t = await LocalFileSource.add(f); set(s => ({ tracks: [...(s.tracks ?? []), ...t] })) },
+  async removeTrack(id) {
+    await LocalFileSource.remove(id)
+    set(s => ({
+      tracks: (s.tracks ?? []).filter(t => t.id !== id),
+      playlists: (s.playlists ?? []).map(p => ({ ...p, tracks: (p.tracks ?? []).filter(t => t.id !== id) })),
+    }))
+  },
   async play(i, q) {
     const queue = q ?? get().queue ?? []; const t = queue[i]; if (!t) return
     set({ queue, idx: i, playing: true, error: '' })
     engine.el.playbackRate = get().settings.speed
     engine.el.volume = get().settings.volume
     const stale = () => get().queue[get().idx]?.id !== t.id
+    let url = ''
     try {
       if (t.source === 'audius') {
+        url = await AudiusSource.streamUrl(t.id)
         try {
-          await engine.playUrl(await AudiusSource.streamUrl(t.id))
+          await engine.playUrl(url)
         } catch (e) {
           if (stale()) return
           AudiusSource.resetHost()
-          await engine.playUrl(await AudiusSource.streamUrl(t.id))
+          await engine.playUrl(url)
         }
       } else {
         const b = await LocalFileSource.blob(t.id)
@@ -70,7 +79,7 @@ export const useStore = create<S>()(persist((set, get) => ({
       }
     } catch (e) {
       if (stale()) return
-      set({ playing: false, error: 'Could not play: ' + (e as Error).message })
+      set({ playing: false, error: 'Could not play: ' + (e as Error).message + (url ? ` [${url}]` : '') })
     }
   },
   toggle() { const { playing } = get(); playing ? engine.el.pause() : engine.el.play(); set({ playing: !playing }) },

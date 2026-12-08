@@ -4,35 +4,34 @@ import { HashRouter } from 'react-router-dom'
 import App from './App'
 import './index.css'
 
-// This ErrorBoundary will catch any crashes and print them to the screen
-class ErrorBoundary extends React.Component<{children: React.ReactNode}, {hasError: boolean, error: any}> {
-  constructor(props: any) {
-    super(props);
-    this.state = { hasError: false, error: null };
-  }
-  static getDerivedStateFromError(error: any) {
-    return { hasError: true, error };
+class Boundary extends React.Component<{ children: React.ReactNode }, { err?: Error }> {
+  state: { err?: Error } = {}
+  static getDerivedStateFromError(err: Error) { return { err } }
+  reset = () => {
+    const r = indexedDB.deleteDatabase('tunes')
+    r.onsuccess = r.onerror = r.onblocked = () => location.reload()
   }
   render() {
-    if (this.state.hasError) {
-      return (
-        <div style={{ color: 'red', padding: 20, fontFamily: 'monospace', background: '#222', minHeight: '100vh' }}>
-          <h2>App Crashed! The error is:</h2>
-          <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{this.state.error?.toString()}</pre>
-          <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', fontSize: '12px', color: '#aaa' }}>{this.state.error?.stack}</pre>
-        </div>
-      );
-    }
-    return this.props.children;
+    const { err } = this.state
+    if (!err) return this.props.children
+    return (
+      <div style={{ padding: 16, fontFamily: 'sans-serif', color: '#f4f4f5', background: '#0b0b0e', minHeight: '100vh' }}>
+        <h2>Something broke</h2>
+        <p style={{ color: '#ff8080' }}>{err.message}</p>
+        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, color: '#9a9aa5' }}>{(err.stack ?? '').split('\n').slice(0, 8).join('\n')}</pre>
+        <button onClick={() => location.reload()} style={{ padding: 10, marginRight: 8 }}>Reload</button>
+        <button onClick={this.reset} style={{ padding: 10 }}>Reset saved data</button>
+      </div>
+    )
   }
 }
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ErrorBoundary>
-      <HashRouter>
+    <HashRouter>
+      <Boundary>
         <App />
-      </HashRouter>
-    </ErrorBoundary>
+      </Boundary>
+    </HashRouter>
   </React.StrictMode>
 )

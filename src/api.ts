@@ -52,6 +52,8 @@ export const AudiusSource = {
   },
   async streamUrl(trackId: string): Promise<string> {
     const h = await getHost()
-    return `${h}/v1/tracks/${trackId.replace('audius:', '')}/stream?app_name=${APP}`
+    const id = encodeURIComponent(trackId.replace('audius:', ''))
+    return `${h}/v1/tracks/${id}/stream?app_name=${APP}`
   },
+  resetHost() { host = undefined },
 }

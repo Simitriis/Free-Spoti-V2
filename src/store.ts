@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware'
 import { engine } from './audio'
-import { AudiusSource } from './api'
+import { DeezerSource } from './api'
 import { dbp, LocalFileSource } from './sources'
 import type { Playlist, Profile, Repeat, Settings, Track } from './types'
 
@@ -62,25 +62,27 @@ export const useStore = create<S>()(persist((set, get) => ({
     engine.el.playbackRate = get().settings.speed
     engine.el.volume = get().settings.volume
     const stale = () => get().queue[get().idx]?.id !== t.id
-    let url = ''
     try {
-      if (t.source === 'audius') {
-        url = await AudiusSource.streamUrl(t.id)
+      if (t.previewUrl) {
         try {
-          await engine.playUrl(url)
+          await engine.playUrl(t.previewUrl)
         } catch (e) {
           if (stale()) return
-          AudiusSource.resetHost()
-          await engine.playUrl(url)
+          if (t.source !== 'deezer') throw e
+          const fresh = await DeezerSource.freshPreview(t.id)
+          if (!fresh) throw e
+          await engine.playUrl(fresh)
         }
-      } else {
+      } else if (t.source === 'local' || !t.source) {
         const b = await LocalFileSource.blob(t.id)
         if (!b) throw new Error('local file missing')
         await engine.play(b)
+      } else {
+        throw new Error('this track has no playable source. Search for it again')
       }
     } catch (e) {
       if (stale()) return
-      set({ playing: false, error: 'Could not play: ' + (e as Error).message + (url ? ` [${url}]` : '') })
+      set({ playing: false, error: 'Could not play: ' + (e as Error).message })
     }
   },
   async playPlaylist(playlistTracks) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { AudiusSource, type AudiusArtist, type AudiusPlaylist } from './api'
 import { useStore } from './store'
-import type { Playlist, SearchFilter, Track } from './types'
+import type { Playlist, Track } from './types'
 
 const P: Record<string, string> = {
   home: 'M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z',
@@ -63,7 +63,7 @@ const NO_T: Track[] = []
 const NO_P: Playlist[] = []
 
 export function useColor(src?: string, seed = '') {
-  const fb = `hsl(${hue(seed)} 45% 30%)`
+  const fb = `hsl(${hue(seed)} 45% 26%)`
   const [c, setC] = useState(fb)
   useEffect(() => {
     setC(fb)
@@ -73,14 +73,30 @@ export function useColor(src?: string, seed = '') {
     im.crossOrigin = 'anonymous'
     im.onload = () => {
       try {
+        const N = 24
         const cv = document.createElement('canvas')
-        cv.width = cv.height = 16
+        cv.width = cv.height = N
         const x = cv.getContext('2d')!
-        x.drawImage(im, 0, 0, 16, 16)
-        const d = x.getImageData(0, 0, 16, 16).data
-        let r = 0, g = 0, b = 0, n = 0
-        for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++ }
-        if (!dead) setC(`rgb(${(r / n * 0.7) | 0},${(g / n * 0.7) | 0},${(b / n * 0.7) | 0})`)
+        x.drawImage(im, 0, 0, N, N)
+        const d = x.getImageData(0, 0, N, N).data
+        let sx = 0, sy = 0, ss = 0, w = 0
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255
+          const mx = Math.max(r, g, b), mn = Math.min(r, g, b), df = mx - mn
+          if (mx < 0.15) continue
+          const s = mx ? df / mx : 0
+          const wt = s * s * mx + 0.001
+          let h = 0
+          if (df) { h = mx === r ? ((g - b) / df) % 6 : mx === g ? (b - r) / df + 2 : (r - g) / df + 4; h *= 60 }
+          const rad = (h * Math.PI) / 180
+          sx += Math.cos(rad) * wt; sy += Math.sin(rad) * wt; ss += s * wt; w += wt
+        }
+        if (!w || dead) return
+        const avgS = ss / w
+        if (avgS < 0.12) { setC('hsl(0 0% 22%)'); return }
+        const hh = ((Math.atan2(sy, sx) * 180) / Math.PI + 360) % 360
+        const sat = Math.min(0.8, Math.max(0.3, avgS))
+        setC(`hsl(${hh | 0} ${(sat * 100) | 0}% 26%)`)
       } catch { /* keep fallback color */ }
     }
     im.src = src
@@ -120,6 +136,13 @@ function loadRecents(): Track[] {
 }
 function saveRecents(l: Track[]) { try { localStorage.setItem(RK, JSON.stringify(l.slice(0, 20))) } catch { /* ignore */ } }
 
+function ExplicitBadge() {
+  return (
+    <span className="inline-flex items-center justify-center w-4 h-4 mr-1.5 rounded-sm text-[11px] font-bold shrink-0"
+      style={{ background: 'color-mix(in srgb, var(--fg) 60%, transparent)', color: 'var(--bg)' }} aria-label="Explicit">E</span>
+  )
+}
+
 export function TrackRow({ t, list, i, onRemove, onPlayed }: { t: Track; list: Track[]; i: number; onRemove?: () => void; onPlayed?: () => void }) {
   const queue = useStore(s => s.queue) ?? NO_T
   const idx = useStore(s => s.idx)
@@ -135,7 +158,7 @@ export function TrackRow({ t, list, i, onRemove, onPlayed }: { t: Track; list: T
         <Art src={t.art} seed={t.title} cls="w-14 h-14 rounded" />
         <span className="min-w-0 flex-1">
           <span className={`block truncate text-base ${cur ? 'text-accent font-semibold' : ''}`}>{t.title}</span>
-          <span className="block truncate text-sm text-mute">{t.artist} · {fmt(t.duration)}</span>
+          <span className="flex items-center text-sm text-mute min-w-0">{t.explicit && <ExplicitBadge />}<span className="truncate">{t.artist} · {fmt(t.duration)}</span></span>
         </span>
       </button>
       <button onClick={() => toggleLike(t)} aria-label={liked ? 'Unlike' : 'Like'} aria-pressed={liked}
@@ -157,7 +180,7 @@ function Pills({ items, value, onChange, lead }: { items: string[]; value: strin
       {lead}
       <div className="flex gap-2 overflow-x-auto flex-1 -mr-4 pr-4">{items.map(p => (
         <button key={p} onClick={() => onChange(p)} aria-pressed={value === p}
-          className={`px-4 py-2 rounded-full text-sm shrink-0 font-medium active:scale-95 transition-transform ${value === p ? 'bg-accent text-black' : ''}`}
+          className={`px-4 py-2 rounded-full text-[15px] shrink-0 font-medium active:scale-95 transition-transform ${value === p ? 'bg-accent text-black' : ''}`}
           style={value === p ? undefined : { background: SURF }}>{p}</button>))}</div>
     </div>
   )
@@ -239,7 +262,8 @@ const CATS: [string, string][] = [
 ]
 const TAGS: [string, string][] = [['#slowed', '#1f2a44'], ['#relaxing ambient', '#1d4ed8'], ['#phonk', '#7c2d12'], ['#lofi', '#3f6212']]
 const QUERY: Record<string, string> = { Music: 'pop', Podcasts: 'podcast', Audiobooks: 'audiobook', 'Live Events': 'live', 'Made For You': 'chill' }
-const FILTERS: SearchFilter[] = ['All', 'Playlists', 'Songs', 'Albums', 'Artists', 'Podcasts']
+const PILLS = ['Playlists', 'Songs', 'Albums', 'Podcasts', 'New', 'Artists'] as const
+type Pill = (typeof PILLS)[number]
 
 function RecentRow({ t, onPlay, onRemove }: { t: Track; onPlay: () => void; onRemove: () => void }) {
   const liked = useLiked(t)
@@ -260,50 +284,57 @@ function RecentRow({ t, onPlay, onRemove }: { t: Track; onPlay: () => void; onRe
 }
 
 type Item =
-  | { k: 'song'; t: Track; i: number }
-  | { k: 'playlist'; p: AudiusPlaylist }
+  | { k: 'song'; t: Track }
+  | { k: 'list'; p: AudiusPlaylist }
   | { k: 'artist'; a: AudiusArtist }
 
-function interleave(lists: Item[][]): Item[] {
+function mix(groups: Item[][], sizes: number[]): Item[] {
   const out: Item[] = []
-  const max = Math.max(0, ...lists.map(l => l.length))
-  for (let n = 0; n < max && out.length < 30; n++) for (const l of lists) if (l[n]) out.push(l[n])
+  const pos = groups.map(() => 0)
+  let more = true
+  while (more && out.length < 80) {
+    more = false
+    groups.forEach((g, gi) => {
+      const take = g.slice(pos[gi], pos[gi] + sizes[gi])
+      if (take.length) { out.push(...take); pos[gi] += take.length; more = true }
+    })
+  }
   return out
 }
+const itemTime = (i: Item) => Date.parse(i.k === 'song' ? i.t.created ?? '' : i.k === 'list' ? i.p.created ?? '' : '') || 0
 
-function ResultRow({ item, onOpen, onMenu, onToggle }: { item: Item; onOpen: () => void; onMenu: () => void; onToggle: () => void }) {
-  const playlists = useStore(s => s.playlists) ?? NO_P
-  const song = item.k === 'song' ? item.t : undefined
-  const liked = useLiked(song)
-  let title = '', sub = '', art: string | undefined, on = false
-  if (item.k === 'song') { title = item.t.title; sub = `Song · ${item.t.artist}`; art = item.t.art; on = liked }
-  else if (item.k === 'playlist') {
-    title = item.p.title; sub = `${item.p.isAlbum ? 'Album' : 'Playlist'} · ${item.p.artist}`; art = item.p.art
-    on = playlists.some(p => p.name === item.p.title)
-  } else { title = item.a.name; sub = `Artist · ${(item.a.followers ?? 0).toLocaleString()} followers`; art = item.a.img }
+function ResultRow({ item, saved, onOpen, onMenu, onToggle }: { item: Item; saved: boolean; onOpen: () => void; onMenu: () => void; onToggle: () => void }) {
+  let title = '', sub = '', art: string | undefined, explicit = false
+  if (item.k === 'song') { title = item.t.title; sub = `Song · ${item.t.artist}`; art = item.t.art; explicit = !!item.t.explicit }
+  else if (item.k === 'list') { title = item.p.title; sub = item.p.isAlbum ? `Album · ${item.p.artist}` : 'Playlist'; art = item.p.art }
+  else { title = item.a.name; sub = 'Artist'; art = item.a.img }
   return (
-    <li className="flex items-center gap-2 py-2">
+    <li className="flex items-center py-2.5">
       <button onClick={onOpen} className="flex-1 min-w-0 flex items-center gap-4 text-left active:opacity-70 transition-opacity" aria-label={`Open ${title}`}>
-        <Art src={art} seed={title} cls={`w-16 h-16 ${item.k === 'artist' ? 'rounded-full' : 'rounded'}`} />
-        <span className="min-w-0">
-          <span className="block truncate font-bold text-base">{title}</span>
-          <span className="block truncate text-sm text-mute">{sub}</span>
+        <Art src={art} seed={title} cls={`w-16 h-16 ${item.k === 'artist' ? 'rounded-full' : 'rounded-md'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-bold leading-snug line-clamp-2 break-words">{title}</span>
+          <span className="flex items-center text-sm text-mute mt-0.5 min-w-0">{explicit && <ExplicitBadge />}<span className="truncate">{sub}</span></span>
         </span>
       </button>
-      {item.k !== 'artist' && <>
-        <button onClick={onMenu} aria-label="More options" className="p-2 text-mute active:scale-90 transition-transform"><Icon n="dots" s={26} /></button>
-        <button onClick={onToggle} aria-label={on ? 'Saved. Tap to remove' : 'Save'} aria-pressed={on} className="p-1 active:scale-90 transition-transform">
-          {on
-            ? <span className="w-[26px] h-[26px] rounded-full bg-accent text-black flex items-center justify-center"><Icon n="check" s={16} /></span>
-            : <span className="text-mute"><Icon n="plusCircle" s={26} /></span>}
-        </button>
-      </>}
+      {item.k !== 'artist' && (
+        <div className="flex items-center shrink-0">
+          {item.k === 'song'
+            ? <button onClick={onMenu} aria-label="More options" className="w-11 h-11 flex items-center justify-center text-mute active:scale-90 transition-transform">
+                <span className="rotate-90 flex"><Icon n="dots" s={26} /></span></button>
+            : <span className="w-11 h-11" aria-hidden="true" />}
+          <button onClick={onToggle} aria-label={saved ? 'Saved. Tap to remove' : 'Save to library'} aria-pressed={saved}
+            className="w-11 h-11 flex items-center justify-center active:scale-90 transition-transform">
+            {saved
+              ? <span className="w-7 h-7 rounded-full bg-accent text-black flex items-center justify-center"><Icon n="check" s={18} /></span>
+              : <span className="text-mute flex"><Icon n="plusCircle" s={28} /></span>}
+          </button>
+        </div>)}
     </li>
   )
 }
 
 type Detail = { title: string; sub: string; art?: string; tracks: Track[] }
-type Menu = { kind: 'song'; t: Track } | { kind: 'list'; p: AudiusPlaylist }
 
 export function Search() {
   const error = useStore(s => s.error)
@@ -311,15 +342,16 @@ export function Search() {
   const savedLists = useStore(s => s.playlists) ?? NO_P
   const [q, setQ] = useState('')
   const [focus, setFocus] = useState(false)
-  const [filter, setFilter] = useState<SearchFilter>('All')
+  const [filter, setFilter] = useState<Pill | null>(null)
   const [tracks, setTracks] = useState<Track[]>([])
   const [artists, setArtists] = useState<AudiusArtist[]>([])
   const [lists, setLists] = useState<AudiusPlaylist[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [detail, setDetail] = useState<Detail | null>(null)
-  const [menu, setMenu] = useState<Menu | null>(null)
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null)
   const [recents, setRecents] = useState<Track[]>(loadRecents)
+  const isNew = filter === 'New'
 
   const pushRecent = (t: Track) => setRecents(r => { const n = [t, ...r.filter(x => x.id !== t.id)].slice(0, 20); saveRecents(n); return n })
   const dropRecent = (id: string) => setRecents(r => { const n = r.filter(x => x.id !== id); saveRecents(n); return n })
@@ -331,11 +363,11 @@ export function Search() {
     const h = setTimeout(async () => {
       try {
         const [t, a, l] = await Promise.all([
-          AudiusSource.search(q),
+          AudiusSource.search(q, isNew),
           AudiusSource.searchArtists(q).catch(() => [] as AudiusArtist[]),
-          AudiusSource.searchPlaylists(q).catch(() => [] as AudiusPlaylist[]),
+          AudiusSource.searchPlaylists(q, isNew).catch(() => [] as AudiusPlaylist[]),
         ])
-        if (!dead) { setTracks(Array.isArray(t) ? t : []); setArtists(Array.isArray(a) ? a : []); setLists(Array.isArray(l) ? l : []); setErr('') }
+        if (!dead) { setTracks(t); setArtists(a); setLists(l); setErr('') }
       } catch (e) {
         if (!dead) setErr('Search failed: ' + (e as Error).message)
       } finally {
@@ -343,13 +375,13 @@ export function Search() {
       }
     }, 350)
     return () => { dead = true; clearTimeout(h) }
-  }, [q])
+  }, [q, isNew])
 
   const openList = async (p: AudiusPlaylist) => {
     try {
       setBusy(true)
       const tr = await AudiusSource.playlistTracks(p.id)
-      setDetail({ title: p.title, sub: `${p.isAlbum ? 'Album' : 'Playlist'} · ${p.artist}`, art: p.art ?? tr[0]?.art, tracks: tr }); setErr('')
+      setDetail({ title: p.title, sub: p.isAlbum ? `Album · ${p.artist}` : 'Playlist', art: p.art ?? tr[0]?.art, tracks: tr }); setErr('')
     } catch (e) { setErr('Could not load playlist: ' + (e as Error).message) } finally { setBusy(false) }
   }
   const openArtist = async (a: AudiusArtist) => {
@@ -359,92 +391,98 @@ export function Search() {
       setDetail({ title: a.name, sub: 'Artist', art: a.img, tracks: tr }); setErr('')
     } catch (e) { setErr('Could not load artist: ' + (e as Error).message) } finally { setBusy(false) }
   }
-  const playList = async (p: AudiusPlaylist) => {
-    try { await useStore.getState().playPlaylist(await AudiusSource.playlistTracks(p.id)) }
-    catch (e) { setErr('Could not play playlist: ' + (e as Error).message) }
-  }
-  const toggleSaveList = async (p: AudiusPlaylist) => {
+  const toggleSaveList = async (title: string, getTracks: () => Promise<Track[]>) => {
     const st = useStore.getState()
-    const ex = st.playlists.find(x => x.name === p.title)
+    const ex = st.playlists.find(x => x.name === title)
     if (ex) { st.deletePlaylist(ex.id); return }
-    try {
-      const tr = await AudiusSource.playlistTracks(p.id)
-      st.createPlaylist(p.title)
-      const np = [...useStore.getState().playlists].reverse().find(x => x.name === p.title)
-      if (np) tr.forEach(t => useStore.getState().addToPlaylist(np.id, t))
-    } catch (e) { setErr('Could not save playlist: ' + (e as Error).message) }
+    try { st.importPlaylist(title, await getTracks()) }
+    catch (e) { setErr('Could not save playlist: ' + (e as Error).message) }
   }
 
   const active = focus || q.length > 0
   const searching = q.trim().length >= 2
-  const close = () => { setQ(''); setFocus(false); setDetail(null); (document.activeElement as HTMLElement | null)?.blur() }
+  const close = () => { setQ(''); setFocus(false); setDetail(null); setFilter(null); (document.activeElement as HTMLElement | null)?.blur() }
 
-  const songItems: Item[] = tracks.map((t, i) => ({ k: 'song', t, i }))
-  const listItems: Item[] = lists.filter(l => !l.isAlbum).map(p => ({ k: 'playlist', p }))
-  const albumItems: Item[] = lists.filter(l => l.isAlbum).map(p => ({ k: 'playlist', p }))
+  const songItems: Item[] = tracks.map(t => ({ k: 'song', t }))
+  const listItems: Item[] = lists.filter(l => !l.isAlbum).map(p => ({ k: 'list', p }))
+  const albumItems: Item[] = lists.filter(l => l.isAlbum).map(p => ({ k: 'list', p }))
   const artistItems: Item[] = artists.map(a => ({ k: 'artist', a }))
   const items: Item[] =
-    filter === 'All' ? interleave([songItems, listItems, artistItems, albumItems])
+    filter === 'Playlists' ? listItems
       : filter === 'Songs' ? songItems
-        : filter === 'Playlists' ? listItems
-          : filter === 'Albums' ? albumItems
-            : filter === 'Artists' ? artistItems : []
+        : filter === 'Albums' ? albumItems
+          : filter === 'Artists' ? artistItems
+            : filter === 'New' ? [...songItems, ...listItems, ...albumItems].sort((a, b) => itemTime(b) - itemTime(a))
+              : filter === 'Podcasts' ? []
+                : mix([listItems, songItems, albumItems, artistItems], [4, 4, 2, 2])
+
+  const likedTracks = savedLists.find(p => p.name === LIKED)?.tracks ?? NO_T
+  const isSaved = (it: Item) =>
+    it.k === 'song' ? likedTracks.some(x => x.id === it.t.id)
+      : it.k === 'list' ? savedLists.some(x => x.name === it.p.title) : false
 
   const openItem = (it: Item) => {
-    if (it.k === 'song') { play(it.i, tracks); pushRecent(it.t) }
-    else if (it.k === 'playlist') openList(it.p)
+    if (it.k === 'song') {
+      const list = items.flatMap(x => (x.k === 'song' ? [x.t] : []))
+      play(Math.max(0, list.findIndex(x => x.id === it.t.id)), list.length ? list : [it.t])
+      pushRecent(it.t)
+    } else if (it.k === 'list') openList(it.p)
     else openArtist(it.a)
   }
-  const toggleItem = (it: Item) => { if (it.k === 'song') toggleLike(it.t); else if (it.k === 'playlist') toggleSaveList(it.p) }
+  const toggleItem = (it: Item) => {
+    if (it.k === 'song') toggleLike(it.t)
+    else if (it.k === 'list') toggleSaveList(it.p.title, () => AudiusSource.playlistTracks(it.p.id))
+  }
 
   const menuActions: [string, () => void][] = []
-  if (menu?.kind === 'song') {
-    const t = menu.t
-    const likedNow = !!savedLists.find(p => p.name === LIKED)?.tracks.some(x => x.id === t.id)
-    menuActions.push(['Play', () => { const i = tracks.findIndex(x => x.id === t.id); play(i < 0 ? 0 : i, i < 0 ? [t] : tracks); pushRecent(t) }])
+  if (menuTrack) {
+    const t = menuTrack
+    const likedNow = likedTracks.some(x => x.id === t.id)
+    menuActions.push(['Play', () => { openItem({ k: 'song', t }) }])
     menuActions.push([likedNow ? 'Remove from Liked Songs' : 'Add to Liked Songs', () => toggleLike(t)])
     savedLists.filter(p => p.name !== LIKED).forEach(p => menuActions.push([`Add to ${p.name}`, () => useStore.getState().addToPlaylist(p.id, t)]))
-  } else if (menu?.kind === 'list') {
-    const p = menu.p
-    const saved = savedLists.some(x => x.name === p.title)
-    menuActions.push(['Play', () => playList(p)])
-    menuActions.push(['Open', () => openList(p)])
-    menuActions.push([saved ? 'Remove from library' : 'Save to library', () => toggleSaveList(p)])
   }
-  const menuTitle = menu ? (menu.kind === 'song' ? menu.t.title : menu.p.title) : ''
-  const menuSub = menu ? (menu.kind === 'song' ? menu.t.artist : menu.p.artist) : ''
-  const menuArt = menu ? (menu.kind === 'song' ? menu.t.art : menu.p.art) : undefined
 
-  if (detail) return (
-    <div>
-      <button onClick={() => setDetail(null)} className="text-mute mb-3 flex items-center gap-1 active:scale-95 transition-transform"><Icon n="back" s={22} /> Back to search</button>
-      <div className="flex flex-col items-center mb-5">
-        <Art src={detail.art} seed={detail.title} cls="w-52 h-52 rounded-md shadow-2xl" />
-        <h1 className="text-2xl font-bold mt-4 text-center">{detail.title}</h1>
-        <p className="text-sm text-mute">{detail.sub} · {detail.tracks.length} tracks</p>
+  if (detail) {
+    const saved = savedLists.some(x => x.name === detail.title)
+    return (
+      <div>
+        <button onClick={() => setDetail(null)} className="text-mute mb-3 flex items-center gap-1 active:scale-95 transition-transform"><Icon n="back" s={22} /> Back to search</button>
+        <div className="flex flex-col items-center mb-5">
+          <Art src={detail.art} seed={detail.title} cls="w-52 h-52 rounded-md shadow-2xl" />
+          <h1 className="text-2xl font-bold mt-4 text-center">{detail.title}</h1>
+          <p className="text-sm text-mute">{detail.sub} · {detail.tracks.length} tracks</p>
+        </div>
+        {error && <p className="text-red-400 mb-3 break-all">{error}</p>}
+        <div className="flex items-center gap-3 mb-4">
+          <button disabled={!detail.tracks.length} onClick={() => useStore.getState().playPlaylist(detail.tracks)} aria-label="Play all"
+            className="w-14 h-14 rounded-full bg-accent text-black flex items-center justify-center disabled:opacity-40 active:scale-90 hover:scale-105 transition-transform"><Icon n="play" s={28} /></button>
+          {detail.sub !== 'Artist' && (
+            <button onClick={() => toggleSaveList(detail.title, async () => detail.tracks)} aria-pressed={saved}
+              className="px-4 py-2 rounded-full border border-mute active:scale-95 transition-transform">{saved ? 'Saved ✓' : 'Save to library'}</button>)}
+        </div>
+        {!detail.tracks.length && <p className="text-mute">No streamable tracks here.</p>}
+        <ul>{detail.tracks.map((t, i) => <TrackRow key={t.id} t={t} list={detail.tracks} i={i} onPlayed={() => pushRecent(t)} />)}</ul>
       </div>
-      {error && <p className="text-red-400 mb-3 break-all">{error}</p>}
-      <button disabled={!detail.tracks.length} onClick={() => useStore.getState().playPlaylist(detail.tracks)} aria-label="Play all"
-        className="w-14 h-14 rounded-full bg-accent text-black flex items-center justify-center mb-4 disabled:opacity-40 active:scale-90 hover:scale-105 transition-transform"><Icon n="play" s={28} /></button>
-      {!detail.tracks.length && <p className="text-mute">No streamable tracks here.</p>}
-      <ul>{detail.tracks.map((t, i) => <TrackRow key={t.id} t={t} list={detail.tracks} i={i} onPlayed={() => pushRecent(t)} />)}</ul>
-    </div>
-  )
+    )
+  }
 
   return (
     <div>
       {!active && <div className="flex items-center gap-3 mb-5"><Avatar /><h1 className="text-2xl font-bold">Search</h1></div>}
-      <div className="flex items-center gap-3 mb-4">
-        {active && <button aria-label="Back" onClick={close} className="p-1 active:scale-90 transition-transform"><Icon n="back" s={26} /></button>}
-        <label className="flex-1 flex items-center gap-2 px-4 py-3.5 rounded-full transition-colors"
-          style={active ? { background: SURF } : { background: '#fff', color: '#000' }}>
-          {!active && <Icon n="search" s={24} />}
-          <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} placeholder="What do you want to listen to?" aria-label="Search"
-            className={`flex-1 min-w-0 bg-transparent outline-none text-base font-medium ${active ? 'placeholder:text-mute' : 'placeholder:text-neutral-600'}`} />
-          {q && <button onClick={() => setQ('')} aria-label="Clear search" className="opacity-70"><Icon n="x" s={20} /></button>}
-        </label>
+      <div className="sticky top-0 z-20 -mx-4 px-4 pt-2" style={{ background: 'var(--bg)' }}>
+        <div className="flex items-center gap-3 mb-3">
+          {active && <button aria-label="Back" onClick={close} className="p-1 active:scale-90 transition-transform"><Icon n="back" s={26} /></button>}
+          <label className="flex-1 flex items-center gap-2 px-4 py-3.5 rounded-full transition-colors"
+            style={active ? { background: SURF } : { background: '#fff', color: '#000' }}>
+            {!active && <Icon n="search" s={24} />}
+            <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} placeholder="What do you want to listen to?" aria-label="Search"
+              className={`flex-1 min-w-0 bg-transparent outline-none text-base font-medium ${active ? 'placeholder:text-mute' : 'placeholder:text-neutral-600'}`} />
+            {q && <button onClick={() => setQ('')} aria-label="Clear search" className="opacity-70"><Icon n="x" s={20} /></button>}
+          </label>
+        </div>
+        {searching && <Pills items={[...PILLS]} value={filter ?? ''} onChange={v => setFilter(f => (f === v ? null : (v as Pill)))} />}
       </div>
-      {searching && <Pills items={FILTERS} value={filter} onChange={v => setFilter(v as SearchFilter)} />}
       {(err || error) && <p className="text-red-400 mb-3 break-all">{err || error}</p>}
       {busy && <p className="text-mute mb-3">Loading…</p>}
 
@@ -466,29 +504,27 @@ export function Search() {
       </>}
 
       {active && !searching && <>
-        <h2 className="text-2xl font-bold mb-2">Recents</h2>
+        <h2 className="text-2xl font-bold mb-2 mt-2">Recents</h2>
         {recents.length === 0 && <p className="text-mute">Songs you play from search show up here.</p>}
         <ul>{recents.map((t, i) => <RecentRow key={t.id} t={t} onPlay={() => play(i, recents)} onRemove={() => dropRecent(t.id)} />)}</ul>
       </>}
 
       {searching && filter === 'Podcasts' && <p className="text-mute py-6">Audius has no podcasts. Try Songs, Playlists, Albums or Artists.</p>}
       {searching && filter !== 'Podcasts' && <ul>{items.map(it => (
-        <ResultRow key={it.k === 'song' ? 's' + it.t.id : it.k === 'playlist' ? 'p' + it.p.id : 'a' + it.a.id} item={it}
-          onOpen={() => openItem(it)}
-          onMenu={() => setMenu(it.k === 'song' ? { kind: 'song', t: it.t } : it.k === 'playlist' ? { kind: 'list', p: it.p } : null)}
-          onToggle={() => toggleItem(it)} />))}</ul>}
+        <ResultRow key={it.k === 'song' ? 's' + it.t.id : it.k === 'list' ? 'p' + it.p.id : 'a' + it.a.id} item={it} saved={isSaved(it)}
+          onOpen={() => openItem(it)} onMenu={() => { if (it.k === 'song') setMenuTrack(it.t) }} onToggle={() => toggleItem(it)} />))}</ul>}
       {searching && filter !== 'Podcasts' && !busy && items.length === 0 && !err && <p className="text-mute">No results.</p>}
 
-      {menu && (
-        <div className="fixed inset-0 z-[60] flex items-end bg-black/60" onClick={() => setMenu(null)}>
+      {menuTrack && (
+        <div className="fixed inset-0 z-[60] flex items-end bg-black/60" onClick={() => setMenuTrack(null)}>
           <div className="w-full rounded-t-2xl p-4 pb-8 max-h-[80vh] overflow-y-auto text-white" style={{ background: '#242424' }} onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 pb-3 mb-2 border-b border-white/10">
-              <Art src={menuArt} seed={menuTitle} cls="w-14 h-14 rounded" />
-              <span className="min-w-0"><b className="block truncate">{menuTitle}</b><span className="block truncate text-sm text-white/60">{menuSub}</span></span>
+              <Art src={menuTrack.art} seed={menuTrack.title} cls="w-14 h-14 rounded" />
+              <span className="min-w-0"><b className="block truncate">{menuTrack.title}</b><span className="block truncate text-sm text-white/60">{menuTrack.artist}</span></span>
             </div>
             {menuActions.map(([label, fn]) => (
-              <button key={label} onClick={() => { fn(); setMenu(null) }} className="w-full text-left py-3 text-base active:opacity-70">{label}</button>))}
-            <button onClick={() => setMenu(null)} className="w-full text-left py-3 text-base text-white/60 active:opacity-70">Close</button>
+              <button key={label} onClick={() => { fn(); setMenuTrack(null) }} className="w-full text-left py-3 text-base active:opacity-70">{label}</button>))}
+            <button onClick={() => setMenuTrack(null)} className="w-full text-left py-3 text-base text-white/60 active:opacity-70">Close</button>
           </div>
         </div>)}
     </div>
@@ -609,4 +645,4 @@ export function SettingsPage() {
       {msg && <p className="mt-4 rounded-lg p-3 text-sm" style={{ background: SURF }}>{msg}</p>}
     </div>
   )
-}
+            }

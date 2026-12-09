@@ -1,19 +1,58 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware'
+import { openDB } from 'idb'
 import { engine } from './audio'
 import { DeezerSource } from './api'
 import { dbp, LocalFileSource } from './sources'
 import type { Playlist, Profile, Repeat, Settings, Track } from './types'
+
+export const GENERIC_ERROR = 'Something went wrong. Please try again.'
 
 const idbStorage: StateStorage = {
   getItem: async k => (await (await dbp).get('kv', k)) ?? null,
   setItem: async (k, v) => { await (await dbp).put('kv', v, k) },
   removeItem: async k => { await (await dbp).delete('kv', k) },
 }
+
+const dlDb = openDB('tunes-dl', 1, {
+  upgrade(d) {
+    d.createObjectStore('audio')
+    d.createObjectStore('meta')
+  },
+})
+dlDb.catch(() => undefined)
+
+async function fetchAudio(url: string): Promise<{ buf: ArrayBuffer; mime: string }> {
+  const tries = [
+    url,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+    `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
+  ]
+  let last: unknown = new Error('download failed')
+  for (const u of tries) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 60000)
+    try {
+      const r = await fetch(u, { signal: ctrl.signal })
+      if (!r.ok) throw new Error('bad status')
+      const type = r.headers.get('content-type') ?? ''
+      if (type.includes('json') || type.includes('html')) throw new Error('not audio')
+      const buf = await r.arrayBuffer()
+      if (buf.byteLength < 2048) throw new Error('empty file')
+      return { buf, mime: type.startsWith('audio/') ? type : 'audio/mpeg' }
+    } catch (e) {
+      last = e
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  throw last
+}
+
 const base: Settings = {
   theme: 'dark', accent: '#1db954', density: 'comfortable', radius: 10, fontSize: 16, cover: 'rounded',
   speed: 1, volume: 0.8, eq: Array(10).fill(0),
-  showExplicit: true, crossfade: 0, autoplay: true, sidebarWidth: 250,
+  showExplicit: true, crossfade: 0, autoplay: true, sidebarWidth: 250, searchPreference: 'deezer',
 }
 const presets: Profile[] = [
   { id: 'focus', name: 'Focus', settings: { ...base, eq: [0, 0, 0, 1, 2, 2, 1, 0, 0, 0] } },
@@ -41,6 +80,7 @@ const fixSettings = (s: unknown): Settings => {
   m.sidebarWidth = num(m.sidebarWidth, 250, 200, 360)
   m.showExplicit = m.showExplicit !== false
   m.autoplay = m.autoplay !== false
+  m.searchPreference = m.searchPreference === 'jamendo' ? 'jamendo' : 'deezer'
   return m
 }
 const fixTrack = (t: any): Track | null =>
@@ -54,9 +94,11 @@ const fixPlaylists = (v: unknown): Playlist[] =>
 
 interface S {
   tracks: Track[]; queue: Track[]; idx: number; playing: boolean; repeat: Repeat; shuffle: boolean; error: string
+  downloadedTracks: Track[]; downloading: string[]
   playlists: Playlist[]
   settings: Settings; profiles: Profile[]; activeProfile: string
   load(): Promise<void>; addFiles(f: File[]): Promise<void>; removeTrack(id: string): Promise<void>
+  downloadTrack(t: Track): Promise<void>; removeDownload(id: string): Promise<void>
   play(i: number, q?: Track[]): Promise<void>; playPlaylist(playlistTracks: Track[]): Promise<void>
   autoplaySimilar(): Promise<void>
   toggle(): void; next(): void; prev(): void
@@ -67,15 +109,20 @@ interface S {
 }
 export const useStore = create<S>()(persist((set, get) => ({
   tracks: [], queue: [], idx: -1, playing: false, repeat: 'off', shuffle: false, error: '',
+  downloadedTracks: [], downloading: [],
   playlists: [], settings: base, profiles: presets, activeProfile: 'focus',
   async load() {
     try { set({ tracks: arr<Track>(await LocalFileSource.list()) }) } catch { set({ tracks: [] }) }
+    try {
+      const db = await dlDb
+      set({ downloadedTracks: arr<Track>(await db.getAll('meta')).filter(t => t && typeof t.id === 'string') })
+    } catch { /* downloads unavailable in this browser */ }
   },
   async addFiles(f) {
     try {
       const t = await LocalFileSource.add(f)
       set(s => ({ tracks: [...(s.tracks ?? []), ...t] }))
-    } catch (e) { set({ error: 'Could not add files: ' + ((e as Error)?.message || 'unknown error') }) }
+    } catch { set({ error: GENERIC_ERROR }) }
   },
   async removeTrack(id) {
     try { await LocalFileSource.remove(id) } catch { /* ignore */ }
@@ -83,6 +130,43 @@ export const useStore = create<S>()(persist((set, get) => ({
       tracks: (s.tracks ?? []).filter(t => t.id !== id),
       playlists: (s.playlists ?? []).map(p => ({ ...p, tracks: (p.tracks ?? []).filter(t => t.id !== id) })),
     }))
+  },
+  async downloadTrack(t) {
+    if (!t || !t.previewUrl || t.source === 'local') return
+    const s0 = get()
+    if (s0.downloadedTracks.some(x => x.id === t.id) || s0.downloading.includes(t.id)) return
+    set({ downloading: [...s0.downloading, t.id], error: '' })
+    try {
+      let data: { buf: ArrayBuffer; mime: string }
+      try {
+        data = await fetchAudio(t.previewUrl)
+      } catch (e) {
+        if (t.source !== 'deezer') throw e
+        const fresh = await DeezerSource.freshPreview(t.id)
+        if (!fresh) throw e
+        data = await fetchAudio(fresh)
+      }
+      const db = await dlDb
+      const tx = db.transaction(['audio', 'meta'], 'readwrite')
+      await Promise.all([
+        tx.objectStore('audio').put({ buf: data.buf, mime: data.mime }, t.id),
+        tx.objectStore('meta').put(t, t.id),
+        tx.done,
+      ])
+      set(s => ({ downloadedTracks: [...s.downloadedTracks.filter(x => x.id !== t.id), t] }))
+    } catch {
+      set({ error: GENERIC_ERROR })
+    } finally {
+      set(s => ({ downloading: s.downloading.filter(x => x !== t.id) }))
+    }
+  },
+  async removeDownload(id) {
+    try {
+      const db = await dlDb
+      const tx = db.transaction(['audio', 'meta'], 'readwrite')
+      await Promise.all([tx.objectStore('audio').delete(id), tx.objectStore('meta').delete(id), tx.done])
+    } catch { /* ignore */ }
+    set(s => ({ downloadedTracks: s.downloadedTracks.filter(x => x.id !== id) }))
   },
   async play(i, q) {
     const queue = arr<Track>(q ?? get().queue)
@@ -93,6 +177,17 @@ export const useStore = create<S>()(persist((set, get) => ({
     try {
       engine.el.playbackRate = get().settings.speed
       engine.el.volume = get().settings.volume
+      let played = false
+      if (get().downloadedTracks.some(x => x.id === t.id)) {
+        try {
+          const rec = await (await dlDb).get('audio', t.id)
+          if (rec?.buf) {
+            await engine.play(new Blob([rec.buf], { type: rec.mime || 'audio/mpeg' }))
+            played = true
+          }
+        } catch { /* fall back to the online source */ }
+      }
+      if (played) return
       if (t.previewUrl) {
         try {
           await engine.playUrl(t.previewUrl)
@@ -105,14 +200,14 @@ export const useStore = create<S>()(persist((set, get) => ({
         }
       } else if (t.source === 'local' || !t.source) {
         const b = await LocalFileSource.blob(t.id)
-        if (!b) throw new Error('local file missing')
+        if (!b) throw new Error('missing')
         await engine.play(b)
       } else {
-        throw new Error('this track has no playable source. Search for it again')
+        throw new Error('no source')
       }
-    } catch (e) {
+    } catch {
       if (stale()) return
-      set({ playing: false, error: 'Could not play: ' + ((e as Error)?.message || 'unknown error') })
+      set({ playing: false, error: GENERIC_ERROR })
     }
   },
   async playPlaylist(playlistTracks) {
@@ -209,5 +304,5 @@ engine.el.addEventListener('ended', () => {
   if (s.repeat === 'one') s.play(s.idx); else s.next()
 })
 engine.el.addEventListener('error', () => {
-  if (engine.el.src) useStore.setState({ playing: false, error: 'Stream failed to load. Try another track.' })
+  if (engine.el.src) useStore.setState({ playing: false, error: GENERIC_ERROR })
 })

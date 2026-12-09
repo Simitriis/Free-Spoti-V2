@@ -39,6 +39,7 @@ const P: Record<string, string> = {
   ad: 'M3 5h18v14H3zM7 14h10',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.01',
   pin: 'M15 4l5 5-3 1-3 3 1 4-2 2-3-5-5 5-1-1 5-5-5-3 2-2 4 1 3-3z',
+  volume: 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6',
 }
 const FILLED = ['play', 'pause', 'next', 'prev']
 export function Icon({ n, s = 24, fill }: { n: string; s?: number; fill?: boolean }) {
@@ -50,15 +51,23 @@ export function Icon({ n, s = 24, fill }: { n: string; s?: number; fill?: boolea
   )
 }
 
+function Spinner({ size = 20 }: { size?: number }) {
+  return (
+    <span role="status" aria-label="Loading" className="inline-block rounded-full border-2 border-white/25 border-t-accent animate-spin shrink-0"
+      style={{ width: size, height: size }} />
+  )
+}
+
 export const fmt = (n: number) => {
   const s = Number(n) || 0
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 }
-const hue = (s: string) => [...s].reduce((a, c) => a + c.charCodeAt(0), 0) % 360
+const hue = (s: string) => [...(s || '')].reduce((a, c) => a + c.charCodeAt(0), 0) % 360
 const grad = (s: string) => `linear-gradient(135deg,hsl(${hue(s)} 55% 42%),hsl(${(hue(s) + 50) % 360} 55% 22%))`
 const LIKED_GRAD = 'linear-gradient(135deg,#450af5,#8e8ee5 55%,#c4efd9)'
 export const LIKED = 'Liked Songs'
 const SURF = 'color-mix(in srgb, var(--fg) 12%, var(--bg))'
+const BLEED = '-mx-4 px-4 md:-mx-8 md:px-8'
 const NO_T: Track[] = []
 const NO_P: Playlist[] = []
 
@@ -69,45 +78,53 @@ export function useColor(src?: string, seed = '') {
     setC(fb)
     if (!src) return
     let dead = false
-    const im = new Image()
-    im.crossOrigin = 'anonymous'
-    im.onload = () => {
-      try {
-        const N = 24
-        const cv = document.createElement('canvas')
-        cv.width = cv.height = N
-        const x = cv.getContext('2d')!
-        x.drawImage(im, 0, 0, N, N)
-        const d = x.getImageData(0, 0, N, N).data
-        let sx = 0, sy = 0, ss = 0, w = 0
-        for (let i = 0; i < d.length; i += 4) {
-          const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255
-          const mx = Math.max(r, g, b), mn = Math.min(r, g, b), df = mx - mn
-          if (mx < 0.15) continue
-          const s = mx ? df / mx : 0
-          const wt = s * s * mx + 0.001
-          let h = 0
-          if (df) { h = mx === r ? ((g - b) / df) % 6 : mx === g ? (b - r) / df + 2 : (r - g) / df + 4; h *= 60 }
-          const rad = (h * Math.PI) / 180
-          sx += Math.cos(rad) * wt; sy += Math.sin(rad) * wt; ss += s * wt; w += wt
-        }
-        if (!w || dead) return
-        const avgS = ss / w
-        if (avgS < 0.12) { setC('hsl(0 0% 22%)'); return }
-        const hh = ((Math.atan2(sy, sx) * 180) / Math.PI + 360) % 360
-        const sat = Math.min(0.8, Math.max(0.3, avgS))
-        setC(`hsl(${hh | 0} ${(sat * 100) | 0}% 26%)`)
-      } catch { /* keep fallback color */ }
+    let im: HTMLImageElement | null = null
+    try {
+      im = new Image()
+      im.crossOrigin = 'anonymous'
+      im.onerror = () => { /* CORS or network failure: keep fallback color */ }
+      im.onload = () => {
+        try {
+          const N = 24
+          const cv = document.createElement('canvas')
+          cv.width = cv.height = N
+          const x = cv.getContext('2d')
+          if (!x || !im) return
+          x.drawImage(im, 0, 0, N, N)
+          const d = x.getImageData(0, 0, N, N).data
+          let sx = 0, sy = 0, ss = 0, w = 0
+          for (let i = 0; i < d.length; i += 4) {
+            const r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255
+            const mx = Math.max(r, g, b), mn = Math.min(r, g, b), df = mx - mn
+            if (mx < 0.15) continue
+            const s = mx ? df / mx : 0
+            const wt = s * s * mx + 0.001
+            let h = 0
+            if (df) { h = mx === r ? ((g - b) / df) % 6 : mx === g ? (b - r) / df + 2 : (r - g) / df + 4; h *= 60 }
+            const rad = (h * Math.PI) / 180
+            sx += Math.cos(rad) * wt; sy += Math.sin(rad) * wt; ss += s * wt; w += wt
+          }
+          if (!w || dead) return
+          const avgS = ss / w
+          if (avgS < 0.12) { setC('hsl(0 0% 22%)'); return }
+          const hh = ((Math.atan2(sy, sx) * 180) / Math.PI + 360) % 360
+          const sat = Math.min(0.8, Math.max(0.3, avgS))
+          setC(`hsl(${hh | 0} ${(sat * 100) | 0}% 26%)`)
+        } catch { /* tainted canvas: keep fallback color */ }
+      }
+      im.src = src
+    } catch { /* ignore */ }
+    return () => {
+      dead = true
+      if (im) { im.onload = null; im.onerror = null }
     }
-    im.src = src
-    return () => { dead = true }
   }, [src, seed])
   return c
 }
 
 export function Art({ src, seed, cls, heart }: { src?: string; seed: string; cls: string; heart?: boolean }) {
   return src
-    ? <img src={src} alt="" className={`${cls} object-cover shrink-0`} />
+    ? <img src={src} alt="" loading="lazy" className={`${cls} object-cover shrink-0`} />
     : <div className={`${cls} shrink-0 flex items-center justify-center text-white`} style={{ background: heart ? LIKED_GRAD : grad(seed) }}>
         <Icon n={heart ? 'heart' : 'note'} s={heart ? 28 : 24} fill={heart} />
       </div>
@@ -129,10 +146,14 @@ export function useLiked(t?: Track) {
   const playlists = useStore(s => s.playlists) ?? NO_P
   return !!t && !!playlists.find(p => p.name === LIKED)?.tracks.some(x => x.id === t.id)
 }
+const useHideExplicit = () => useStore(s => s.settings?.showExplicit === false)
 
 const RK = 'tunes-recents'
 function loadRecents(): Track[] {
-  try { const v = JSON.parse(localStorage.getItem(RK) || '[]'); return Array.isArray(v) ? v : [] } catch { return [] }
+  try {
+    const v = JSON.parse(localStorage.getItem(RK) || '[]')
+    return Array.isArray(v) ? v.filter((t: any) => t && typeof t.id === 'string') : []
+  } catch { return [] }
 }
 function saveRecents(l: Track[]) { try { localStorage.setItem(RK, JSON.stringify(l.slice(0, 20))) } catch { /* ignore */ } }
 
@@ -159,7 +180,7 @@ export function TrackRow({ t, list, i, onRemove, onPlayed }: { t: Track; list: T
   const cur = queue[idx]?.id === t.id
   const liked = useLiked(t)
   return (
-    <li className="flex items-center gap-1 py-1.5">
+    <li className="flex items-center gap-1 dens-y-sm rounded-md md:hover:bg-white/5">
       <button className="flex-1 min-w-0 text-left flex items-center gap-3 active:opacity-70 transition-opacity"
         onClick={() => { play(i, list); onPlayed?.() }} aria-label={`Play ${t.title} by ${t.artist}`}>
         <Art src={t.art} seed={t.title} cls="w-14 h-14 rounded" />
@@ -185,7 +206,7 @@ function Pills({ items, value, onChange, lead }: { items: string[]; value: strin
   return (
     <div className="flex items-center gap-2 mb-4">
       {lead}
-      <div className="flex gap-2 overflow-x-auto flex-1 -mr-4 pr-4">{items.map(p => (
+      <div className="flex gap-2 overflow-x-auto flex-1 -mr-4 pr-4 md:-mr-8 md:pr-8">{items.map(p => (
         <button key={p} onClick={() => onChange(p)} aria-pressed={value === p}
           className={`px-4 py-2 rounded-full text-[15px] shrink-0 font-medium active:scale-95 transition-transform ${value === p ? 'bg-accent text-black' : ''}`}
           style={value === p ? undefined : { background: SURF }}>{p}</button>))}</div>
@@ -193,14 +214,19 @@ function Pills({ items, value, onChange, lead }: { items: string[]; value: strin
   )
 }
 
+type RowData = { title: string; tracks: Track[] }
+
 function Row({ title, tracks }: { title: string; tracks: Track[] }) {
   const play = useStore(s => s.play)
+  const hide = useHideExplicit()
+  const list = hide ? tracks.filter(t => t.explicit !== true) : tracks
+  if (!list.length) return null
   return (
-    <section className="mb-7">
+    <section className="dens-mb">
       <h2 className="text-2xl font-bold tracking-tight mb-3">{title}</h2>
-      <div className="flex gap-4 overflow-x-auto -mx-4 px-4 pb-2">{tracks.map((t, i) => (
-        <button key={t.id} onClick={() => play(i, tracks)} className="w-40 shrink-0 text-left active:scale-95 hover:scale-[1.02] transition-transform" aria-label={`Play ${t.title}`}>
-          <Art src={t.art} seed={t.title} cls="w-40 h-40 rounded-md" />
+      <div className={`flex gap-4 overflow-x-auto ${BLEED} pb-2`}>{list.map((t, i) => (
+        <button key={t.id} onClick={() => play(i, list)} className="w-40 md:w-44 shrink-0 text-left active:scale-95 hover:scale-[1.02] transition-transform" aria-label={`Play ${t.title}`}>
+          <Art src={t.art} seed={t.title} cls="w-40 h-40 md:w-44 md:h-44 rounded-md" />
           <span className="block truncate text-sm font-semibold mt-2">{t.title}</span>
           <span className="block truncate text-sm text-mute">{t.artist}</span>
         </button>))}</div>
@@ -208,28 +234,47 @@ function Row({ title, tracks }: { title: string; tracks: Track[] }) {
   )
 }
 
-const FALLBACK_ROWS: { title: string; tracks: Track[] }[] = [
-  { title: 'Made for you', tracks: [
-    { id: 'fallback:1', title: 'Chill Vibes', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' },
-    { id: 'fallback:2', title: 'Lo-fi Beats', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' },
-    { id: 'fallback:3', title: 'Summer Hits', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' }
-  ]}
-]
-
 function useRows(defs: [string, string][]) {
-  const [rows, setRows] = useState<{ title: string; tracks: Track[] }[]>([])
+  const [st, setSt] = useState<{ rows: RowData[]; loading: boolean; failed: boolean }>({ rows: [], loading: true, failed: false })
+  const [n, setN] = useState(0)
   useEffect(() => {
     let dead = false
-    Promise.all(defs.map(async ([title, q]) => ({ title, tracks: await DeezerSource.search(q).catch(() => NO_T) })))
-      .then(r => { if (!dead) {
-        const filtered = r.filter(x => x.tracks.length)
-        if (filtered.length === 0) setRows(FALLBACK_ROWS)
-        else setRows(filtered)
-      }})
-      .catch(() => { if (!dead) setRows(FALLBACK_ROWS) })
+    setSt(s => ({ ...s, loading: true, failed: false }))
+    ;(async () => {
+      try {
+        const first = await Promise.all(defs.map(async ([title, q]) => ({ title, tracks: await DeezerSource.search(q).catch(() => NO_T) })))
+        let rows = first.filter(r => r.tracks.length)
+        if (!rows.length) {
+          const fb = await DeezerSource.search('pop').catch(() => NO_T)
+          if (fb.length) rows = [{ title: 'Popular right now', tracks: fb }]
+        }
+        if (!dead) setSt({ rows, loading: false, failed: rows.length === 0 })
+      } catch {
+        if (!dead) setSt({ rows: [], loading: false, failed: true })
+      }
+    })()
     return () => { dead = true }
-  }, [])
-  return rows
+  }, [n])
+  return { ...st, retry: () => setN(x => x + 1) }
+}
+
+const GENRES: [string, string][] = [
+  ['Pop', '#dc148c'], ['Hip hop', '#1e3264'], ['Rock', '#ba5d07'], ['Lo-fi', '#3f6212'], ['Electronic', '#8400e7'], ['Funk', '#7c2d12'],
+]
+function GenreRow() {
+  const nav = useNavigate()
+  return (
+    <section className="dens-mb">
+      <h2 className="text-2xl font-bold tracking-tight mb-3">Browse genres</h2>
+      <div className={`flex gap-3 overflow-x-auto ${BLEED} pb-2`}>{GENRES.map(([name, c]) => (
+        <button key={name} onClick={() => nav('/search', { state: { q: name } })}
+          className="relative w-36 h-36 shrink-0 rounded-xl p-3 text-left font-bold text-lg text-white overflow-hidden active:scale-95 hover:scale-[1.02] transition-transform"
+          style={{ background: `linear-gradient(135deg, ${c}, color-mix(in srgb, ${c} 60%, black))` }}>
+          {name}
+          <span className="absolute -right-2 -bottom-2 w-14 h-14 rounded-lg rotate-[25deg] bg-white/25 flex items-center justify-center"><Icon n="note" s={28} /></span>
+        </button>))}</div>
+    </section>
+  )
 }
 
 function Chip({ name, art, heart, onClick }: { name: string; art?: string; heart?: boolean; onClick: () => void }) {
@@ -246,7 +291,7 @@ export function Home() {
   const playlists = useStore(s => s.playlists) ?? NO_P
   const play = useStore(s => s.play)
   const [pill, setPill] = useState('All')
-  const rows = useRows([['Albums featuring songs you like', 'album'], ['Made for you', 'chill'], ['Jump back in', 'lofi']])
+  const { rows, loading, failed, retry } = useRows([['Albums featuring songs you like', 'album'], ['Made for you', 'chill'], ['Jump back in', 'lofi']])
   const openLiked = () => {
     let p = playlists.find(x => x.name === LIKED)
     if (!p) { useStore.getState().createPlaylist(LIKED); p = useStore.getState().playlists.find(x => x.name === LIKED) }
@@ -261,17 +306,25 @@ export function Home() {
     <div>
       <Pills items={['All', 'Music', 'Podcasts']} value={pill} onChange={setPill} lead={<Avatar />} />
       {pill === 'Podcasts' ? <p className="text-mute py-8">No podcasts here yet. Music comes from Deezer and Jamendo.</p> : <>
-        <div className="grid grid-cols-2 gap-2 mb-8">{sc.map(c => <Chip key={c.key} name={c.name} art={c.art} heart={c.heart} onClick={c.go} />)}</div>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 md:gap-3 dens-mb">{sc.map(c => <Chip key={c.key} name={c.name} art={c.art} heart={c.heart} onClick={c.go} />)}</div>
         {pill === 'All' && (
-          <div className="relative rounded-3xl overflow-hidden mb-9 px-6 py-12 text-center" style={{ background: '#1b1b1b' }}>
+          <div className="relative rounded-3xl overflow-hidden dens-mb px-6 py-12 md:py-16 text-center" style={{ background: '#1b1b1b' }}>
             <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 55% at 0% 0%, rgba(90,175,40,.55), transparent 60%), radial-gradient(140% 70% at 50% 135%, #3b82f6 0%, #e0409a 38%, transparent 68%)' }} />
             <div className="relative">
-              <h2 className="text-3xl font-black tracking-tight" style={{ color: '#c8f169' }}>Find your next favorite</h2>
+              <h2 className="text-3xl md:text-4xl font-black tracking-tight" style={{ color: '#c8f169' }}>Find your next favorite</h2>
               <p className="mt-2 mb-8" style={{ color: '#d8f58a' }}>Previews from Deezer, full tracks from Jamendo.</p>
               <button onClick={() => nav('/search')} className="px-6 py-3 rounded-full bg-white text-black font-bold active:scale-95 hover:scale-105 transition-transform">Let's go</button>
             </div>
           </div>)}
         {rows.map(r => <Row key={r.title} title={r.title} tracks={r.tracks} />)}
+        {loading && rows.length === 0 && (
+          <div className="flex items-center gap-3 py-6"><Spinner size={24} /><span className="text-mute text-sm">Loading recommendations…</span></div>)}
+        {failed && (
+          <div className="mb-4">
+            <p className="text-mute text-sm mb-3">Couldn't load recommendations right now.</p>
+            <button onClick={retry} className="px-4 py-2 rounded-full border border-mute text-sm active:scale-95 transition-transform">Try again</button>
+          </div>)}
+        {!loading && rows.length === 0 && <GenreRow />}
       </>}
     </div>
   )
@@ -288,7 +341,7 @@ type Pill = (typeof PILLS)[number]
 function RecentRow({ t, onPlay, onRemove }: { t: Track; onPlay: () => void; onRemove: () => void }) {
   const liked = useLiked(t)
   return (
-    <li className="flex items-center gap-3 py-2">
+    <li className="flex items-center gap-3 dens-y">
       <button onClick={onPlay} className="flex-1 min-w-0 flex items-center gap-4 text-left active:opacity-70 transition-opacity" aria-label={`Play ${t.title}`}>
         <Art src={t.art} seed={t.title} cls="w-14 h-14 rounded" />
         <span className="min-w-0">
@@ -332,7 +385,7 @@ function ResultRow({ item, saved, onOpen, onMenu, onToggle }: { item: Item; save
   else if (item.k === 'list') { title = item.p.title; sub = kindLabel(item.p); art = item.p.art }
   else { title = item.a.name; sub = 'Artist'; art = item.a.img }
   return (
-    <li className="flex items-center py-2.5">
+    <li className="flex items-center dens-y rounded-md md:hover:bg-white/5">
       <button onClick={onOpen} className="flex-1 min-w-0 flex items-center gap-4 text-left active:opacity-70 transition-opacity" aria-label={`Open ${title}`}>
         <Art src={art} seed={title} cls={`w-16 h-16 ${item.k === 'artist' ? 'rounded-full' : 'rounded-md'}`} />
         <span className="min-w-0 flex-1">
@@ -359,38 +412,50 @@ function ResultRow({ item, saved, onOpen, onMenu, onToggle }: { item: Item; save
 }
 
 type Detail = { title: string; sub: string; art?: string; tracks: Track[] }
+const errText = (e: unknown) => (e as Error)?.message || 'unknown error'
 
 export function Search() {
+  const loc = useLocation()
+  const stQ = ((loc.state ?? {}) as { q?: string }).q
   const error = useStore(s => s.error)
   const play = useStore(s => s.play)
   const savedLists = useStore(s => s.playlists) ?? NO_P
-  const [q, setQ] = useState('')
-  const [focus, setFocus] = useState(false)
+  const hideExplicit = useHideExplicit()
+  const [q, setQ] = useState(stQ ?? '')
+  const [focus, setFocus] = useState(!!stQ)
   const [filter, setFilter] = useState<Pill | null>(null)
   const [tracks, setTracks] = useState<Track[]>([])
   const [artists, setArtists] = useState<SearchArtist[]>([])
   const [lists, setLists] = useState<SearchList[]>([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [tick, setTick] = useState(0)
   const [detail, setDetail] = useState<Detail | null>(null)
   const [menuTrack, setMenuTrack] = useState<Track | null>(null)
   const [recents, setRecents] = useState<Track[]>(loadRecents)
   const source = filter === 'Jamendo' ? 'jamendo' : 'deezer'
+  const keep = (t: Track) => !(hideExplicit && t.explicit === true)
 
   const pushRecent = (t: Track) => setRecents(r => { const n = [t, ...r.filter(x => x.id !== t.id)].slice(0, 20); saveRecents(n); return n })
   const dropRecent = (id: string) => setRecents(r => { const n = r.filter(x => x.id !== id); saveRecents(n); return n })
 
+  useEffect(() => {
+    if (stQ) { setQ(stQ); setFocus(true) }
+    setDetail(null)
+  }, [loc.key])
+
   useEffect(() => { setTracks([]); setArtists([]); setLists([]) }, [source])
 
   useEffect(() => {
-    if (q.trim().length < 2) { setTracks([]); setArtists([]); setLists([]); setBusy(false); return }
+    if (q.trim().length < 2) { setTracks([]); setArtists([]); setLists([]); setBusy(false); setErr(''); return }
     let dead = false
     setBusy(true)
+    setErr('')
     const h = setTimeout(async () => {
       try {
         if (source === 'jamendo') {
           const t = await JamendoSource.search(q)
-          if (!dead) { setTracks(t); setArtists([]); setLists([]); setErr('') }
+          if (!dead) { setTracks(t); setArtists([]); setLists([]) }
         } else {
           const [t, a, pl, al] = await Promise.all([
             DeezerSource.search(q),
@@ -398,44 +463,44 @@ export function Search() {
             DeezerSource.searchPlaylists(q).catch(() => [] as SearchList[]),
             DeezerSource.searchAlbums(q).catch(() => [] as SearchList[]),
           ])
-          if (!dead) { setTracks(t); setArtists(a); setLists([...pl, ...al]); setErr('') }
+          if (!dead) { setTracks(t); setArtists(a); setLists([...pl, ...al]) }
         }
       } catch (e) {
-        if (!dead) setErr('Search failed: ' + (e as Error).message)
+        if (!dead) setErr('Search failed: ' + errText(e))
       } finally {
         if (!dead) setBusy(false)
       }
     }, 350)
     return () => { dead = true; clearTimeout(h) }
-  }, [q, source])
+  }, [q, source, tick])
 
   const openList = async (p: SearchList) => {
     try {
       setBusy(true)
       const tr = await DeezerSource.listTracks(p)
       setDetail({ title: p.title, sub: kindLabel(p), art: p.art ?? tr[0]?.art, tracks: tr }); setErr('')
-    } catch (e) { setErr('Could not load playlist: ' + (e as Error).message) } finally { setBusy(false) }
+    } catch (e) { setErr('Could not load playlist: ' + errText(e)) } finally { setBusy(false) }
   }
   const openArtist = async (a: SearchArtist) => {
     try {
       setBusy(true)
       const tr = await DeezerSource.artistTracks(a.id)
       setDetail({ title: a.name, sub: 'Artist', art: a.img, tracks: tr }); setErr('')
-    } catch (e) { setErr('Could not load artist: ' + (e as Error).message) } finally { setBusy(false) }
+    } catch (e) { setErr('Could not load artist: ' + errText(e)) } finally { setBusy(false) }
   }
   const toggleSaveList = async (title: string, getTracks: () => Promise<Track[]>) => {
     const st = useStore.getState()
     const ex = st.playlists.find(x => x.name === title)
     if (ex) { st.deletePlaylist(ex.id); return }
     try { st.importPlaylist(title, await getTracks()) }
-    catch (e) { setErr('Could not save playlist: ' + (e as Error).message) }
+    catch (e) { setErr('Could not save playlist: ' + errText(e)) }
   }
 
   const active = focus || q.length > 0
   const searching = q.trim().length >= 2
-  const close = () => { setQ(''); setFocus(false); setDetail(null); setFilter(null); (document.activeElement as HTMLElement | null)?.blur() }
+  const close = () => { setQ(''); setFocus(false); setDetail(null); setFilter(null); setErr(''); (document.activeElement as HTMLElement | null)?.blur() }
 
-  const songItems: Item[] = tracks.map(t => ({ k: 'song', t }))
+  const songItems: Item[] = tracks.filter(keep).map(t => ({ k: 'song', t }))
   const listItems: Item[] = lists.filter(l => l.kind === 'playlist').map(p => ({ k: 'list', p }))
   const albumItems: Item[] = lists.filter(l => l.kind !== 'playlist').map(p => ({ k: 'list', p }))
   const artistItems: Item[] = artists.map(a => ({ k: 'artist', a }))
@@ -464,7 +529,7 @@ export function Search() {
   }
   const toggleItem = (it: Item) => {
     if (it.k === 'song') toggleLike(it.t)
-    else if (it.k === 'list') toggleSaveList(it.p.title, () => DeezerSource.listTracks(it.p))
+    else if (it.k === 'list') toggleSaveList(it.p.title, async () => (await DeezerSource.listTracks(it.p)).filter(keep))
   }
 
   const menuActions: [string, () => void][] = []
@@ -476,26 +541,40 @@ export function Search() {
     savedLists.filter(p => p.name !== LIKED).forEach(p => menuActions.push([`Add to ${p.name}`, () => useStore.getState().addToPlaylist(p.id, t)]))
   }
 
+  const status = (busy || err || error) ? (
+    <div className="pb-3 flex items-center gap-3">
+      {busy && !err && <><Spinner /><span className="text-mute text-sm">Loading…</span></>}
+      {(err || error) && <>
+        <p className="text-red-400 text-sm flex-1 min-w-0 break-words">{err || error}</p>
+        {err && searching && <button onClick={() => setTick(x => x + 1)} className="px-3 py-1 rounded-full border border-mute text-sm shrink-0 active:scale-95 transition-transform">Retry</button>}
+      </>}
+    </div>
+  ) : null
+
   if (detail) {
+    const dTracks = detail.tracks.filter(keep)
     const saved = savedLists.some(x => x.name === detail.title)
     return (
       <div>
         <button onClick={() => setDetail(null)} className="text-mute mb-3 flex items-center gap-1 active:scale-95 transition-transform"><Icon n="back" s={22} /> Back to search</button>
-        <div className="flex flex-col items-center mb-5">
+        <div className="flex flex-col md:flex-row md:items-end items-center gap-4 md:gap-6 mb-5">
           <Art src={detail.art} seed={detail.title} cls="w-52 h-52 rounded-md shadow-2xl" />
-          <h1 className="text-2xl font-bold mt-4 text-center">{detail.title}</h1>
-          <p className="text-sm text-mute">{detail.sub} · {detail.tracks.length} tracks</p>
+          <div className="text-center md:text-left">
+            <p className="text-sm text-mute">{detail.sub}</p>
+            <h1 className="text-2xl md:text-5xl font-bold md:font-black md:tracking-tight">{detail.title}</h1>
+            <p className="text-sm text-mute mt-1">{dTracks.length} tracks</p>
+          </div>
         </div>
-        {error && <p className="text-red-400 mb-3 break-all">{error}</p>}
+        {(error || err) && <p className="text-red-400 mb-3 break-words">{err || error}</p>}
         <div className="flex items-center gap-3 mb-4">
-          <button disabled={!detail.tracks.length} onClick={() => useStore.getState().playPlaylist(detail.tracks)} aria-label="Play all"
+          <button disabled={!dTracks.length} onClick={() => useStore.getState().playPlaylist(dTracks)} aria-label="Play all"
             className="w-14 h-14 rounded-full bg-accent text-black flex items-center justify-center disabled:opacity-40 active:scale-90 hover:scale-105 transition-transform"><Icon n="play" s={28} /></button>
           {detail.sub !== 'Artist' && (
-            <button onClick={() => toggleSaveList(detail.title, async () => detail.tracks)} aria-pressed={saved}
+            <button onClick={() => toggleSaveList(detail.title, async () => dTracks)} aria-pressed={saved}
               className="px-4 py-2 rounded-full border border-mute active:scale-95 transition-transform">{saved ? 'Saved ✓' : 'Save to library'}</button>)}
         </div>
-        {!detail.tracks.length && <p className="text-mute">No playable tracks here.</p>}
-        <ul>{detail.tracks.map((t, i) => <TrackRow key={t.id} t={t} list={detail.tracks} i={i} onPlayed={() => pushRecent(t)} />)}</ul>
+        {!dTracks.length && <p className="text-mute">No playable tracks here.</p>}
+        <ul>{dTracks.map((t, i) => <TrackRow key={t.id} t={t} list={dTracks} i={i} onPlayed={() => pushRecent(t)} />)}</ul>
       </div>
     )
   }
@@ -503,33 +582,32 @@ export function Search() {
   return (
     <div>
       {!active && <div className="flex items-center gap-3 mb-5"><Avatar /><h1 className="text-2xl font-bold">Search</h1></div>}
-      <div className="sticky top-0 z-20 -mx-4 px-4 pt-2 pb-2" style={{ background: 'var(--bg)' }}>
-        <div className="flex items-center gap-3 mb-3">
+      <div className={`sticky top-0 z-20 ${BLEED} pt-2`} style={{ background: 'var(--bg)' }}>
+        <div className="flex items-center gap-3 mb-3 md:max-w-2xl">
           {active && <button aria-label="Back" onClick={close} className="p-1 active:scale-90 transition-transform"><Icon n="back" s={26} /></button>}
           <label className="flex-1 flex items-center gap-2 px-4 py-3.5 rounded-full transition-colors"
             style={active ? { background: SURF } : { background: '#fff', color: '#000' }}>
             {!active && <Icon n="search" s={24} />}
             <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} placeholder="What do you want to listen to?" aria-label="Search"
-              onKeyDown={e => { if (e.key === 'Enter') (document.activeElement as HTMLElement)?.blur() }}
+              enterKeyHint="search" onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
               className={`flex-1 min-w-0 bg-transparent outline-none text-base font-medium ${active ? 'placeholder:text-mute' : 'placeholder:text-neutral-600'}`} />
             {q && <button onClick={() => setQ('')} aria-label="Clear search" className="opacity-70"><Icon n="x" s={20} /></button>}
           </label>
         </div>
         {searching && <Pills items={[...PILLS]} value={filter ?? ''} onChange={v => setFilter(f => (f === v ? null : (v as Pill)))} />}
-        {busy && <p className="text-mute text-sm mb-2">Loading...</p>}
-        {(err || error) && <p className="text-red-400 text-sm mb-2 break-all">{err || error}</p>}
+        {status}
       </div>
 
       {!active && <>
-        <div className="grid grid-cols-2 gap-3 mb-8">{CATS.map(([name, c]) => (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 dens-mb">{CATS.map(([name, c]) => (
           <button key={name} onClick={() => { setFocus(true); setQ(QUERY[name]) }}
-            className="relative h-24 rounded-xl p-3 text-left font-bold text-lg overflow-hidden text-white active:scale-95 hover:scale-[1.02] transition-transform"
+            className="relative h-24 md:h-32 rounded-xl p-3 text-left font-bold text-lg overflow-hidden text-white active:scale-95 hover:scale-[1.02] transition-transform"
             style={{ background: `linear-gradient(135deg, ${c}, color-mix(in srgb, ${c} 65%, black))` }}>
             {name}
             <span className="absolute -right-2 -bottom-2 w-16 h-16 rounded-lg rotate-[25deg] bg-white/25 flex items-center justify-center"><Icon n="note" s={30} /></span>
           </button>))}</div>
         <h2 className="text-2xl font-bold tracking-tight mb-3">Discover something new</h2>
-        <div className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-2 mb-6">{TAGS.map(([tag, c]) => (
+        <div className={`flex gap-3 overflow-x-auto ${BLEED} pb-2 dens-mb`}>{TAGS.map(([tag, c]) => (
           <button key={tag} onClick={() => { setFocus(true); setQ(tag.slice(1)) }}
             className="relative w-40 h-60 shrink-0 rounded-xl overflow-hidden text-left active:scale-95 hover:scale-[1.02] transition-transform"
             style={{ background: `linear-gradient(160deg, ${c}, #0b0b0e)` }}>
@@ -537,27 +615,21 @@ export function Search() {
           </button>))}</div>
       </>}
 
-      {active && !searching && <>
+      {active && !searching && <div className="md:max-w-2xl">
         <h2 className="text-2xl font-bold mb-2 mt-2">Recents</h2>
         {recents.length === 0 && <p className="text-mute">Songs you play from search show up here.</p>}
         <ul>{recents.map((t, i) => <RecentRow key={t.id} t={t} onPlay={() => play(i, recents)} onRemove={() => dropRecent(t.id)} />)}</ul>
-      </>}
+      </div>}
 
       {searching && filter === 'Podcasts' && <p className="text-mute py-6">There are no podcasts in Deezer or Jamendo. Try Songs, Playlists, Albums or Artists.</p>}
-      {searching && filter !== 'Podcasts' && items.length > 0 && <ul>{items.map(it => (
+      {searching && filter !== 'Podcasts' && <ul className="md:max-w-3xl">{items.map(it => (
         <ResultRow key={it.k === 'song' ? 's' + it.t.id : it.k === 'list' ? 'p' + it.p.id : 'a' + it.a.id} item={it} saved={isSaved(it)}
           onOpen={() => openItem(it)} onMenu={() => { if (it.k === 'song') setMenuTrack(it.t) }} onToggle={() => toggleItem(it)} />))}</ul>}
-      
-      {searching && filter !== 'Podcasts' && !busy && items.length === 0 && !err && (
-        <div className="text-center py-10">
-          <p className="text-lg font-bold mb-2">No results found for "{q}"</p>
-          <p className="text-mute text-sm">Please make sure your words are spelled correctly,<br/>or use less or different keywords.</p>
-        </div>
-      )}
+      {searching && filter !== 'Podcasts' && !busy && !err && items.length === 0 && <p className="text-mute">No results found for "{q}".</p>}
 
       {menuTrack && (
-        <div className="fixed inset-0 z-[60] flex items-end bg-black/60" onClick={() => setMenuTrack(null)}>
-          <div className="w-full rounded-t-2xl p-4 pb-8 max-h-[80vh] overflow-y-auto text-white" style={{ background: '#242424' }} onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[60] flex items-end md:items-center md:justify-center bg-black/60" onClick={() => setMenuTrack(null)}>
+          <div className="w-full md:max-w-md rounded-t-2xl md:rounded-2xl p-4 pb-8 max-h-[80vh] overflow-y-auto text-white" style={{ background: '#242424' }} onClick={e => e.stopPropagation()}>
             <div className="flex items-center gap-3 pb-3 mb-2 border-b border-white/10">
               <Art src={menuTrack.art} seed={menuTrack.title} cls="w-14 h-14 rounded" />
               <span className="min-w-0"><b className="block truncate">{menuTrack.title}</b><span className="block truncate text-sm text-white/60">{menuTrack.artist}</span></span>
@@ -573,7 +645,8 @@ export function Search() {
 
 export function Library() {
   const nav = useNavigate()
-  const st = (useLocation().state ?? {}) as { open?: string; pill?: string }
+  const loc = useLocation()
+  const st = (loc.state ?? {}) as { open?: string; pill?: string; adding?: boolean }
   const playlists = useStore(s => s.playlists) ?? NO_P
   const tracks = useStore(s => s.tracks) ?? NO_T
   const error = useStore(s => s.error)
@@ -582,8 +655,13 @@ export function Library() {
   const [open, setOpen] = useState<string | null>(st.open ?? null)
   const [grid, setGrid] = useState(false)
   const [sort, setSort] = useState<'Recents' | 'Alphabetical'>('Recents')
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(!!st.adding)
   const [name, setName] = useState('')
+  useEffect(() => {
+    setOpen(st.open ?? null)
+    if (st.pill) setPill(st.pill)
+    setAdding(!!st.adding)
+  }, [loc.key])
   const p = playlists.find(x => x.id === open)
 
   if (p) {
@@ -591,19 +669,22 @@ export function Library() {
     return (
       <div>
         <button onClick={() => setOpen(null)} className="text-mute mb-3 flex items-center gap-1 active:scale-95 transition-transform"><Icon n="back" s={22} /> Library</button>
-        <div className="flex flex-col items-center mb-5">
+        <div className="flex flex-col md:flex-row md:items-end items-center gap-4 md:gap-6 mb-5">
           <Art src={pt[0]?.art} seed={p.name} heart={p.name === LIKED} cls="w-52 h-52 rounded-md shadow-2xl" />
-          <h1 className="text-2xl font-bold mt-4 text-center">{p.name}</h1>
-          <p className="text-sm text-mute">{pt.length} tracks</p>
+          <div className="text-center md:text-left">
+            <p className="text-sm text-mute">Playlist</p>
+            <h1 className="text-2xl md:text-5xl font-bold md:font-black md:tracking-tight">{p.name}</h1>
+            <p className="text-sm text-mute mt-1">{pt.length} tracks</p>
+          </div>
         </div>
-        {error && <p className="text-red-400 mb-3 break-all">{error}</p>}
+        {error && <p className="text-red-400 mb-3 break-words">{error}</p>}
         <div className="flex items-center gap-3 mb-4">
           <button disabled={!pt.length} onClick={() => play(0, pt)} aria-label="Play playlist"
             className="w-14 h-14 rounded-full bg-accent text-black flex items-center justify-center disabled:opacity-40 active:scale-90 hover:scale-105 transition-transform"><Icon n="play" s={28} /></button>
           <button onClick={() => { deletePlaylist(p.id); setOpen(null) }} className="px-4 py-2 rounded-full border border-mute active:scale-95 transition-transform">Delete</button>
         </div>
         {!pt.length && <p className="text-mute">Empty. Add tracks from Search.</p>}
-        <ul>{pt.map((t, i) => <TrackRow key={t.id} t={t} list={pt} i={i} onRemove={() => removeFromPlaylist(p.id, t.id)} />)}</ul>
+        <ul className="md:max-w-3xl">{pt.map((t, i) => <TrackRow key={t.id} t={t} list={pt} i={i} onRemove={() => removeFromPlaylist(p.id, t.id)} />)}</ul>
       </div>
     )
   }
@@ -621,7 +702,7 @@ export function Library() {
         <button aria-label="Create playlist" onClick={() => setAdding(a => !a)} className="p-1 active:scale-90 transition-transform"><Icon n="plus" s={28} /></button>
       </div>
       {adding && (
-        <div className="flex gap-2 mb-4">
+        <div className="flex gap-2 mb-4 md:max-w-md">
           <input value={name} onChange={e => setName(e.target.value)} placeholder="Playlist name" aria-label="Playlist name" className="flex-1 p-3 rounded-full" style={{ background: SURF }} />
           <button onClick={() => { if (name.trim()) { createPlaylist(name.trim()); setName(''); setAdding(false) } }} className="px-5 rounded-full bg-accent text-black font-semibold active:scale-95 transition-transform">Create</button>
         </div>)}
@@ -632,9 +713,9 @@ export function Library() {
           <button onClick={() => setGrid(g => !g)} aria-label={grid ? 'List view' : 'Grid view'} className="active:scale-90 transition-transform"><Icon n={grid ? 'list' : 'grid'} s={24} /></button>
         </div>
         {!list.length && <p className="text-mute">No playlists yet. Tap + to create one.</p>}
-        <div className={grid ? 'grid grid-cols-2 gap-4' : ''}>{list.map(x => (
+        <div className={grid ? 'grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-4' : 'md:max-w-3xl'}>{list.map(x => (
           <button key={x.id} onClick={() => setOpen(x.id)}
-            className={grid ? 'text-left active:scale-95 transition-transform' : 'flex items-center gap-4 py-2.5 w-full text-left active:opacity-70 transition-opacity'}>
+            className={grid ? 'text-left active:scale-95 transition-transform' : 'flex items-center gap-4 dens-y w-full text-left active:opacity-70 transition-opacity rounded-md md:hover:bg-white/5'}>
             <Art src={x.tracks?.[0]?.art} seed={x.name} heart={x.name === LIKED} cls={grid ? 'w-full aspect-square rounded-md' : 'w-16 h-16 rounded-md'} />
             <span className={`min-w-0 ${grid ? 'block mt-2' : ''}`}>
               <span className="block text-lg leading-tight truncate">{x.name}</span>
@@ -647,7 +728,7 @@ export function Library() {
         <label className="inline-block rounded-full px-5 py-2.5 mb-4 cursor-pointer font-medium active:scale-95 transition-transform" style={{ background: SURF }}>Add audio files
           <input type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.opus,.flac" multiple hidden onChange={e => e.target.files && addFiles([...e.target.files])} /></label>
         {!tracks.length && <p className="text-mute">No local files yet.</p>}
-        <ul>{tracks.map((t, i) => <TrackRow key={t.id} t={t} list={tracks} i={i} onRemove={() => removeTrack(t.id)} />)}</ul>
+        <ul className="md:max-w-3xl">{tracks.map((t, i) => <TrackRow key={t.id} t={t} list={tracks} i={i} onRemove={() => removeTrack(t.id)} />)}</ul>
       </>}
     </div>
   )
@@ -658,10 +739,10 @@ export function SettingsPage() {
   const [msg, setMsg] = useState('')
   const rows: [string, string, string, string][] = [
     ['user', 'Account', 'Profiles · Import and export', '/personalization'],
-    ['shield', 'Parental controls', 'Explicit content', 'Explicit-content filters are not available yet.'],
+    ['shield', 'Parental controls', 'Explicit content', '/personalization'],
     ['note', 'Content and display', 'Theme · Accent · Cover art', '/personalization'],
     ['lock', 'Privacy and social', 'Private session · Saved data', 'Everything is stored on this device. No account, no tracking.'],
-    ['play', 'Playback', 'Speed · Equalizer', '/personalization'],
+    ['play', 'Playback', 'Speed · Crossfade · Autoplay', '/personalization'],
     ['bell', 'Notifications', 'Push · Email', 'This app sends no notifications.'],
     ['device', 'Apps and devices', 'Connected apps', 'Nothing to connect yet.'],
     ['download', 'Data-saving and offline', 'Downloads', 'Offline downloads are not available yet.'],
@@ -670,14 +751,14 @@ export function SettingsPage() {
     ['info', 'About and support', 'Version · Sources', 'Tunes plays Deezer previews and Jamendo tracks.'],
   ]
   return (
-    <div>
+    <div className="md:max-w-2xl">
       <div className="flex items-center justify-between mb-5">
         <button aria-label="Back" onClick={() => nav(-1)} className="p-1 active:scale-90 transition-transform"><Icon n="back" s={26} /></button>
         <h1 className="text-base font-bold">Settings</h1>
         <span className="w-9" />
       </div>
       {rows.map(([icon, label, sub, act]) => (
-        <button key={label} className="w-full flex items-center gap-5 py-3 text-left active:opacity-70 transition-opacity"
+        <button key={label} className="w-full flex items-center gap-5 dens-y text-left active:opacity-70 transition-opacity rounded-md md:hover:bg-white/5"
           onClick={() => act.startsWith('/') ? nav(act) : setMsg(act)}>
           <Icon n={icon} s={26} />
           <span className="flex-1 min-w-0"><span className="block text-lg">{label}</span><span className="block text-sm text-mute truncate">{sub}</span></span>

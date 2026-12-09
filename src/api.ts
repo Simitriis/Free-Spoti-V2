@@ -6,28 +6,88 @@ export interface SearchList {
   kind: 'playlist' | 'album' | 'ep' | 'single'; recency?: number
 }
 
-const PROXY = 'https://corsproxy.io/?'
-const TIMEOUT_MS = 10000
+const TIMEOUT_MS = 8000
 const DZ = 'https://api.deezer.com'
 const JAMENDO_ID = 'eaa492e6'
 const cache = new Map<string, Promise<any>>()
 const arr = (v: any): any[] => (Array.isArray(v) ? v : [])
 
-async function request(url: string): Promise<any> {
+class ApiError extends Error {}
+
+async function viaProxy(make: (u: string) => string, url: string): Promise<any> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   try {
-    const r = await fetch(`${PROXY}${encodeURIComponent(url)}`, { signal: ctrl.signal })
-    if (!r.ok) throw new Error('Request failed (' + r.status + ')')
-    const j = await r.json()
-    if (j?.error) throw new Error(typeof j.error === 'string' ? j.error : j.error.message ?? 'API error')
-    return j
+    const r = await fetch(make(url), { signal: ctrl.signal })
+    if (!r.ok) throw new Error('Proxy error (' + r.status + ')')
+    const text = await r.text()
+    try { return JSON.parse(text) } catch { throw new Error('Proxy returned an invalid response') }
   } catch (e) {
-    if ((e as Error)?.name === 'AbortError') throw new Error('Request timed out. Try again')
+    if ((e as Error)?.name === 'AbortError') throw new Error('Request timed out')
     throw e
   } finally {
     clearTimeout(timer)
   }
+}
+
+let jsonpId = 0
+function viaJsonp(url: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const w = window as any
+    const cb = '__tunes_cb_' + ++jsonpId
+    const s = document.createElement('script')
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = () => {
+      if (timer) clearTimeout(timer)
+      w[cb] = () => { /* ignore late responses */ }
+      s.remove()
+    }
+    timer = setTimeout(() => { done(); reject(new Error('Request timed out')) }, TIMEOUT_MS)
+    w[cb] = (data: any) => { done(); resolve(data) }
+    s.onerror = () => { done(); reject(new Error('Network error')) }
+    s.src = url.includes('jamendo.com')
+      ? url.replace('format=json', 'format=jsonp') + '&callback=' + cb
+      : url + (url.includes('?') ? '&' : '?') + 'output=jsonp&callback=' + cb
+    document.head.appendChild(s)
+  })
+}
+
+const METHODS: { name: string; run: (u: string) => Promise<any> }[] = [
+  { name: 'allorigins', run: u => viaProxy(t => `https://api.allorigins.win/raw?url=${encodeURIComponent(t)}`, u) },
+  { name: 'corsproxy', run: u => viaProxy(t => `https://corsproxy.io/?url=${encodeURIComponent(t)}`, u) },
+  { name: 'direct', run: viaJsonp },
+]
+let preferred = 0
+
+function apiProblem(j: any): { msg: string; retry: boolean } | null {
+  const e = j?.error
+  if (!e) return null
+  const msg = typeof e === 'string' ? e : e.message ?? 'API error'
+  const code = typeof e === 'object' ? Number(e.code) : NaN
+  return { msg, retry: code === 4 || code === 700 || /quota|limit|unavailable|too many/i.test(msg) }
+}
+
+async function request(url: string): Promise<any> {
+  const order = METHODS.map((_, i) => i).sort((a, b) => (a === preferred ? -1 : b === preferred ? 1 : a - b))
+  const failures: string[] = []
+  for (const i of order) {
+    const m = METHODS[i]
+    try {
+      const j = await m.run(url)
+      const bad = apiProblem(j)
+      if (bad) {
+        if (!bad.retry) throw new ApiError(bad.msg)
+        failures.push(`${m.name}: ${bad.msg}`)
+        continue
+      }
+      preferred = i
+      return j
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+      failures.push(`${m.name}: ${(e as Error)?.message || 'failed'}`)
+    }
+  }
+  throw new Error(`Could not reach the music service (${failures.join('; ')})`)
 }
 
 function getJson(url: string, fresh = false): Promise<any> {

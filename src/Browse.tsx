@@ -208,12 +208,25 @@ function Row({ title, tracks }: { title: string; tracks: Track[] }) {
   )
 }
 
+const FALLBACK_ROWS: { title: string; tracks: Track[] }[] = [
+  { title: 'Made for you', tracks: [
+    { id: 'fallback:1', title: 'Chill Vibes', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' },
+    { id: 'fallback:2', title: 'Lo-fi Beats', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' },
+    { id: 'fallback:3', title: 'Summer Hits', artist: 'Deezer', album: 'Preview', duration: 30, source: 'deezer', previewUrl: '', art: '' }
+  ]}
+]
+
 function useRows(defs: [string, string][]) {
   const [rows, setRows] = useState<{ title: string; tracks: Track[] }[]>([])
   useEffect(() => {
     let dead = false
     Promise.all(defs.map(async ([title, q]) => ({ title, tracks: await DeezerSource.search(q).catch(() => NO_T) })))
-      .then(r => { if (!dead) setRows(r.filter(x => x.tracks.length)) })
+      .then(r => { if (!dead) {
+        const filtered = r.filter(x => x.tracks.length)
+        if (filtered.length === 0) setRows(FALLBACK_ROWS)
+        else setRows(filtered)
+      }})
+      .catch(() => { if (!dead) setRows(FALLBACK_ROWS) })
     return () => { dead = true }
   }, [])
   return rows
@@ -490,21 +503,22 @@ export function Search() {
   return (
     <div>
       {!active && <div className="flex items-center gap-3 mb-5"><Avatar /><h1 className="text-2xl font-bold">Search</h1></div>}
-      <div className="sticky top-0 z-20 -mx-4 px-4 pt-2" style={{ background: 'var(--bg)' }}>
+      <div className="sticky top-0 z-20 -mx-4 px-4 pt-2 pb-2" style={{ background: 'var(--bg)' }}>
         <div className="flex items-center gap-3 mb-3">
           {active && <button aria-label="Back" onClick={close} className="p-1 active:scale-90 transition-transform"><Icon n="back" s={26} /></button>}
           <label className="flex-1 flex items-center gap-2 px-4 py-3.5 rounded-full transition-colors"
             style={active ? { background: SURF } : { background: '#fff', color: '#000' }}>
             {!active && <Icon n="search" s={24} />}
             <input value={q} onChange={e => setQ(e.target.value)} onFocus={() => setFocus(true)} placeholder="What do you want to listen to?" aria-label="Search"
+              onKeyDown={e => { if (e.key === 'Enter') (document.activeElement as HTMLElement)?.blur() }}
               className={`flex-1 min-w-0 bg-transparent outline-none text-base font-medium ${active ? 'placeholder:text-mute' : 'placeholder:text-neutral-600'}`} />
             {q && <button onClick={() => setQ('')} aria-label="Clear search" className="opacity-70"><Icon n="x" s={20} /></button>}
           </label>
         </div>
         {searching && <Pills items={[...PILLS]} value={filter ?? ''} onChange={v => setFilter(f => (f === v ? null : (v as Pill)))} />}
+        {busy && <p className="text-mute text-sm mb-2">Loading...</p>}
+        {(err || error) && <p className="text-red-400 text-sm mb-2 break-all">{err || error}</p>}
       </div>
-      {(err || error) && <p className="text-red-400 mb-3 break-all">{err || error}</p>}
-      {busy && <p className="text-mute mb-3">Loading…</p>}
 
       {!active && <>
         <div className="grid grid-cols-2 gap-3 mb-8">{CATS.map(([name, c]) => (
@@ -530,10 +544,16 @@ export function Search() {
       </>}
 
       {searching && filter === 'Podcasts' && <p className="text-mute py-6">There are no podcasts in Deezer or Jamendo. Try Songs, Playlists, Albums or Artists.</p>}
-      {searching && filter !== 'Podcasts' && <ul>{items.map(it => (
+      {searching && filter !== 'Podcasts' && items.length > 0 && <ul>{items.map(it => (
         <ResultRow key={it.k === 'song' ? 's' + it.t.id : it.k === 'list' ? 'p' + it.p.id : 'a' + it.a.id} item={it} saved={isSaved(it)}
           onOpen={() => openItem(it)} onMenu={() => { if (it.k === 'song') setMenuTrack(it.t) }} onToggle={() => toggleItem(it)} />))}</ul>}
-      {searching && filter !== 'Podcasts' && !busy && items.length === 0 && !err && <p className="text-mute">No results.</p>}
+      
+      {searching && filter !== 'Podcasts' && !busy && items.length === 0 && !err && (
+        <div className="text-center py-10">
+          <p className="text-lg font-bold mb-2">No results found for "{q}"</p>
+          <p className="text-mute text-sm">Please make sure your words are spelled correctly,<br/>or use less or different keywords.</p>
+        </div>
+      )}
 
       {menuTrack && (
         <div className="fixed inset-0 z-[60] flex items-end bg-black/60" onClick={() => setMenuTrack(null)}>
@@ -665,4 +685,4 @@ export function SettingsPage() {
       {msg && <p className="mt-4 rounded-lg p-3 text-sm" style={{ background: SURF }}>{msg}</p>}
     </div>
   )
-    }
+}

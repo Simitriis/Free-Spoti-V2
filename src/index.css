@@ -1,5 +1,61 @@
-@tailwind base;@tailwind components;@tailwind utilities;
-:root{--bg:#0b0b0e;--card:#16161c;--fg:#f4f4f5;--mute:#9a9aa5;--accent:#1db954;--r:10px;--pad:1rem}
-body{background:var(--bg);color:var(--fg);font-size:var(--fs,16px);margin:0}
-.card{background:var(--card);border-radius:var(--r);padding:var(--pad)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0b0b0e;
+  --card: #16161c;
+  --fg: #f4f4f5;
+  --mute: #9a9aa5;
+  --accent: #1db954;
+  --r: 10px;
+  --pad: 1rem;
+  --dens: 1;
+  --sbw: 250px;
+}
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--fs, 16px);
+  margin: 0;
+  overflow-x: hidden;
+}
+.card {
+  background: var(--card);
+  border-radius: var(--r);
+  padding: var(--pad);
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dens-y {
+  padding-top: calc(0.625rem * var(--dens, 1));
+  padding-bottom: calc(0.625rem * var(--dens, 1));
+}
+.dens-y-sm {
+  padding-top: calc(0.375rem * var(--dens, 1));
+  padding-bottom: calc(0.375rem * var(--dens, 1));
+}
+.dens-mb {
+  margin-bottom: calc(1.75rem * var(--dens, 1));
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

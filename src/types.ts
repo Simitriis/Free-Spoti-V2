@@ -1,7 +1,9 @@
 export interface Track {
   id: string; title: string; artist: string; album: string; duration: number
-  explicit?: boolean; genre?: string; created?: string
-  source?: 'local' | 'audius'; art?: string
+  explicit?: boolean; genre?: string; created?: string; recency?: number
+  source?: 'deezer' | 'jamendo' | 'audius' | 'local'
+  previewUrl?: string
+  art?: string
 }
 export interface Playlist { id: string; name: string; tracks: Track[] }
 export type Theme = 'dark' | 'light' | 'oled'

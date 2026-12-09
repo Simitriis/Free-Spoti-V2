@@ -1,113 +1,115 @@
 import type { Track } from './types'
 
-export interface AudiusArtist { id: string; name: string; followers: number; img?: string }
-export interface AudiusPlaylist {
-  id: string; title: string; artist: string; art?: string
-  trackCount: number; isAlbum: boolean; created?: string
+export interface SearchArtist { id: string; name: string; followers: number; img?: string }
+export interface SearchList {
+  id: string; title: string; artist: string; art?: string; trackCount: number
+  kind: 'playlist' | 'album' | 'ep' | 'single'; recency?: number
 }
 
-const APP = 'tunes-app'
-const FALLBACK = 'https://discoveryprovider.audius.co'
-let host: string | undefined
+const PROXY = 'https://api.allorigins.win/raw?url='
+const DZ = 'https://api.deezer.com'
+const JAMENDO_ID = 'eaa492e6'
+const cache = new Map<string, Promise<any>>()
+const arr = (v: any): any[] => (Array.isArray(v) ? v : [])
 
-async function getHost(): Promise<string> {
-  if (host) return host
-  try {
-    const r = await fetch('https://api.audius.co')
-    const hosts: string[] = (await r.json()).data
-    host = hosts[Math.floor(Math.random() * hosts.length)]
-  } catch {
-    host = FALLBACK
-  }
-  return host!
+function getJson(url: string, fresh = false): Promise<any> {
+  if (!fresh && cache.has(url)) return cache.get(url)!
+  const p = fetch(PROXY + encodeURIComponent(url)).then(async r => {
+    if (!r.ok) throw new Error('Request failed (' + r.status + ')')
+    const j = await r.json()
+    if (j?.error) throw new Error(typeof j.error === 'string' ? j.error : j.error.message ?? 'API error')
+    return j
+  })
+  if (!fresh) { cache.set(url, p); p.catch(() => cache.delete(url)) }
+  return p
 }
 
-async function get(path: string) {
-  const h = await getHost()
-  const sep = path.includes('?') ? '&' : '?'
-  const r = await fetch(`${h}/v1${path}${sep}app_name=${APP}`)
-  if (!r.ok) { host = undefined; throw new Error('Audius error ' + r.status) }
-  return (await r.json()).data
-}
+const dzTrack = (t: any, artFallback?: string): Track | null =>
+  t && t.id && t.preview
+    ? {
+        id: 'deezer:' + t.id,
+        title: t.title,
+        artist: t.artist?.name ?? 'Unknown artist',
+        album: t.album?.title ?? '',
+        duration: 30,
+        explicit: !!t.explicit_lyrics,
+        recency: t.album?.id,
+        source: 'deezer',
+        previewUrl: t.preview,
+        art: t.album?.cover_medium ?? artFallback ?? t.artist?.picture_medium,
+      }
+    : null
 
-async function sorted(path: string, recent: boolean) {
-  if (!recent) return get(path)
-  try { return await get(path + '&sort_method=recent') } catch { return get(path) }
-}
+const dzTracks = (d: any, artFallback?: string): Track[] =>
+  arr(d).map(t => dzTrack(t, artFallback)).filter((t): t is Track => !!t)
 
-const when = (s?: string) => Date.parse(s ?? '') || 0
-
-const toTrack = (t: any): Track => ({
-  id: 'audius:' + t.id,
-  title: t.title,
-  artist: t.user?.name ?? 'Unknown artist',
-  album: 'Audius',
-  duration: t.duration ?? 0,
-  genre: t.genre,
-  explicit: t.parental_warning_type === 'explicit',
-  created: t.release_date ?? t.created_at,
-  source: 'audius',
-  art: t.artwork?.['150x150'],
+const dzPlaylist = (p: any): SearchList => ({
+  id: String(p.id),
+  title: p.title ?? 'Untitled',
+  artist: p.user?.name ?? '',
+  art: p.picture_medium,
+  trackCount: p.nb_tracks ?? 0,
+  kind: 'playlist',
 })
 
-const toList = (p: any): AudiusPlaylist => ({
-  id: p.id,
-  title: p.playlist_name ?? 'Untitled',
-  artist: p.user?.name ?? 'Unknown artist',
-  art: p.artwork?.['150x150'],
-  trackCount: p.track_count ?? p.playlist_contents?.track_ids?.length ?? 0,
-  isAlbum: !!p.is_album,
-  created: p.created_at ?? p.release_date,
+const dzAlbum = (a: any): SearchList => ({
+  id: String(a.id),
+  title: a.title ?? 'Untitled',
+  artist: a.artist?.name ?? 'Unknown artist',
+  art: a.cover_medium,
+  trackCount: a.nb_tracks ?? 0,
+  kind: a.record_type === 'ep' ? 'ep' : a.record_type === 'single' ? 'single' : 'album',
+  recency: Number(a.id) || undefined,
 })
 
-export const AudiusSource = {
-  async search(q: string, recent = false): Promise<Track[]> {
-    const d: any[] = await sorted(`/tracks/search?query=${encodeURIComponent(q)}&limit=25`, recent)
-    const out = (Array.isArray(d) ? d : []).filter(t => t && t.is_streamable !== false).map(toTrack)
-    if (recent) out.sort((a, b) => when(b.created) - when(a.created))
-    return out
+export const DeezerSource = {
+  async search(q: string): Promise<Track[]> {
+    const j = await getJson(`${DZ}/search?q=${encodeURIComponent(q)}&limit=25`)
+    return dzTracks(j.data)
   },
-  async searchArtists(q: string): Promise<AudiusArtist[]> {
-    const d: any[] = await get(`/users/search?query=${encodeURIComponent(q)}&limit=10`)
-    return d.map(u => ({ id: u.id, name: u.name, followers: u.follower_count ?? 0, img: u.profile_picture?.['150x150'] }))
+  async searchArtists(q: string): Promise<SearchArtist[]> {
+    const j = await getJson(`${DZ}/search/artist?q=${encodeURIComponent(q)}&limit=10`)
+    return arr(j.data).map(a => ({ id: String(a.id), name: a.name, followers: a.nb_fan ?? 0, img: a.picture_medium }))
   },
-  async searchPlaylists(q: string, recent = false): Promise<AudiusPlaylist[]> {
-    const enc = encodeURIComponent(q)
-    const [a, b] = await Promise.all([
-      sorted(`/playlists/search?query=${enc}&limit=25`, recent).catch(() => []),
-      get(`/full/search/full?query=${enc}&kind=albums&limit=25`).catch(() => null),
-    ])
-    const albums: any[] = Array.isArray(b?.albums) ? b.albums.map((x: any) => ({ ...x, is_album: true })) : []
-    const seen = new Set<string>()
-    const out: AudiusPlaylist[] = []
-    for (const p of [...(Array.isArray(a) ? a : []), ...albums]) {
-      if (!p || !p.id || seen.has(p.id)) continue
-      seen.add(p.id)
-      out.push(toList(p))
-    }
-    if (recent) out.sort((x, y) => when(y.created) - when(x.created))
-    return out
+  async searchPlaylists(q: string): Promise<SearchList[]> {
+    const j = await getJson(`${DZ}/search/playlist?q=${encodeURIComponent(q)}&limit=25`)
+    return arr(j.data).filter(p => p && p.id).map(dzPlaylist)
   },
-  async playlistTracks(id: string): Promise<Track[]> {
-    const enc = encodeURIComponent(id)
-    let d: any[] = []
-    try { const r = await get(`/playlists/${enc}/tracks`); d = Array.isArray(r) ? r : [] } catch { /* try next */ }
-    if (!d.length) {
-      try {
-        const r = await get(`/full/playlists/${enc}`)
-        const p = Array.isArray(r) ? r[0] : r
-        d = Array.isArray(p?.tracks) ? p.tracks : []
-      } catch { /* empty */ }
-    }
-    return d.filter(t => t && t.is_streamable !== false).map(toTrack)
+  async searchAlbums(q: string): Promise<SearchList[]> {
+    const j = await getJson(`${DZ}/search/album?q=${encodeURIComponent(q)}&limit=25`)
+    return arr(j.data).filter(a => a && a.id).map(dzAlbum)
+  },
+  async listTracks(l: SearchList): Promise<Track[]> {
+    const path = l.kind === 'playlist' ? `/playlist/${l.id}/tracks?limit=100` : `/album/${l.id}/tracks?limit=100`
+    const j = await getJson(DZ + path)
+    return dzTracks(j.data, l.art)
   },
   async artistTracks(id: string): Promise<Track[]> {
-    const d: any[] = await get(`/users/${id}/tracks?limit=25`)
-    return d.filter(t => t.is_streamable !== false).map(toTrack)
+    const j = await getJson(`${DZ}/artist/${id}/top?limit=25`)
+    return dzTracks(j.data)
   },
-  async streamUrl(trackId: string): Promise<string> {
-    const id = encodeURIComponent(trackId.replace('audius:', ''))
-    return `https://api.audius.co/v1/tracks/${id}/stream?app_name=${APP}`
+  async freshPreview(trackId: string): Promise<string | undefined> {
+    const j = await getJson(`${DZ}/track/${trackId.replace('deezer:', '')}`, true)
+    return typeof j?.preview === 'string' && j.preview ? j.preview : undefined
   },
-  resetHost() { host = undefined },
+}
+
+export const JamendoSource = {
+  async search(q: string): Promise<Track[]> {
+    const j = await getJson(`https://api.jamendo.com/v3.0/tracks/?client_id=${JAMENDO_ID}&format=json&limit=20&search=${encodeURIComponent(q)}`)
+    if (j?.headers?.status === 'failed') throw new Error(j.headers.error_message || 'Jamendo error')
+    return arr(j.results)
+      .filter(t => t && t.id && t.audio)
+      .map((t): Track => ({
+        id: 'jamendo:' + t.id,
+        title: t.name,
+        artist: t.artist_name ?? 'Unknown artist',
+        album: t.album_name ?? '',
+        duration: Number(t.duration) || 0,
+        created: t.releasedate,
+        source: 'jamendo',
+        previewUrl: t.audio,
+        art: t.image,
+      }))
+  },
 }

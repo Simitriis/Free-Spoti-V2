@@ -6,21 +6,37 @@ export interface SearchList {
   kind: 'playlist' | 'album' | 'ep' | 'single'; recency?: number
 }
 
-const PROXY = 'https://api.allorigins.win/raw?url='
+const PROXY = 'https://corsproxy.io/?'
+const TIMEOUT_MS = 10000
 const DZ = 'https://api.deezer.com'
 const JAMENDO_ID = 'eaa492e6'
 const cache = new Map<string, Promise<any>>()
 const arr = (v: any): any[] => (Array.isArray(v) ? v : [])
 
-function getJson(url: string, fresh = false): Promise<any> {
-  if (!fresh && cache.has(url)) return cache.get(url)!
-  const p = fetch(PROXY + encodeURIComponent(url)).then(async r => {
+async function request(url: string): Promise<any> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  try {
+    const r = await fetch(`${PROXY}${encodeURIComponent(url)}`, { signal: ctrl.signal })
     if (!r.ok) throw new Error('Request failed (' + r.status + ')')
     const j = await r.json()
     if (j?.error) throw new Error(typeof j.error === 'string' ? j.error : j.error.message ?? 'API error')
     return j
-  })
-  if (!fresh) { cache.set(url, p); p.catch(() => cache.delete(url)) }
+  } catch (e) {
+    if ((e as Error)?.name === 'AbortError') throw new Error('Request timed out. Try again')
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function getJson(url: string, fresh = false): Promise<any> {
+  if (!fresh && cache.has(url)) return cache.get(url)!
+  const p = request(url)
+  if (!fresh) {
+    cache.set(url, p)
+    p.catch(() => { if (cache.get(url) === p) cache.delete(url) })
+  }
   return p
 }
 

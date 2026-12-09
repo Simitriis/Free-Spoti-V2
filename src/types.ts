@@ -7,11 +7,13 @@ export interface Track {
 }
 export interface Playlist { id: string; name: string; tracks: Track[] }
 export type Theme = 'dark' | 'light' | 'oled'
+export type SearchSource = 'deezer' | 'jamendo'
 export interface Settings {
   theme: Theme; accent: string; density: 'compact' | 'comfortable' | 'spacious'
   radius: number; fontSize: number; cover: 'square' | 'rounded' | 'circle'
   speed: number; volume: number; eq: number[]
   showExplicit: boolean; crossfade: number; autoplay: boolean; sidebarWidth: number
+  searchPreference: SearchSource
 }
 export interface Profile { id: string; name: string; settings: Settings }
 export type Repeat = 'off' | 'all' | 'one'

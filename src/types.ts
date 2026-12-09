@@ -1,11 +1,10 @@
 export interface Track {
   id: string; title: string; artist: string; album: string; duration: number
-  explicit?: boolean; genre?: string
+  explicit?: boolean; genre?: string; created?: string
   source?: 'local' | 'audius'; art?: string
 }
 export interface Playlist { id: string; name: string; tracks: Track[] }
 export type Theme = 'dark' | 'light' | 'oled'
-export type SearchFilter = 'All' | 'Playlists' | 'Songs' | 'Albums' | 'Artists' | 'Podcasts'
 export interface Settings {
   theme: Theme; accent: string; density: 'compact' | 'comfortable' | 'spacious'
   radius: number; fontSize: number; cover: 'square' | 'rounded' | 'circle'

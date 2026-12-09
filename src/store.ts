@@ -40,7 +40,7 @@ interface S {
   play(i: number, q?: Track[]): Promise<void>; playPlaylist(playlistTracks: Track[]): Promise<void>
   toggle(): void; next(): void; prev(): void
   cycleRepeat(): void; toggleShuffle(): void
-  createPlaylist(name: string): void; deletePlaylist(id: string): void
+  createPlaylist(name: string): void; importPlaylist(name: string, tracks: Track[]): void; deletePlaylist(id: string): void
   addToPlaylist(pid: string, t: Track): void; removeFromPlaylist(pid: string, tid: string): void
   set(p: Partial<Settings>): void; saveProfile(n: string): void; useProfile(id: string): void
 }
@@ -98,6 +98,10 @@ export const useStore = create<S>()(persist((set, get) => ({
   cycleRepeat() { set(s => ({ repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off' })) },
   toggleShuffle() { set(s => ({ shuffle: !s.shuffle })) },
   createPlaylist(name) { set(s => ({ playlists: [...(s.playlists ?? []), { id: crypto.randomUUID(), name, tracks: [] }] })) },
+  importPlaylist(name, tracks) {
+    const list = arr<Track>(tracks).filter((t, i, a) => a.findIndex(x => x.id === t.id) === i)
+    set(s => ({ playlists: [...(s.playlists ?? []), { id: crypto.randomUUID(), name, tracks: list }] }))
+  },
   deletePlaylist(id) { set(s => ({ playlists: (s.playlists ?? []).filter(p => p.id !== id) })) },
   addToPlaylist(pid, t) {
     set(s => ({ playlists: (s.playlists ?? []).map(p => p.id === pid && !(p.tracks ?? []).some(x => x.id === t.id) ? { ...p, tracks: [...(p.tracks ?? []), t] } : p) }))

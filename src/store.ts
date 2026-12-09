@@ -10,7 +10,11 @@ const idbStorage: StateStorage = {
   setItem: async (k, v) => { await (await dbp).put('kv', v, k) },
   removeItem: async k => { await (await dbp).delete('kv', k) },
 }
-const base: Settings = { theme: 'dark', accent: '#1db954', density: 'comfortable', radius: 10, fontSize: 16, cover: 'rounded', speed: 1, volume: 0.8, eq: Array(10).fill(0) }
+const base: Settings = {
+  theme: 'dark', accent: '#1db954', density: 'comfortable', radius: 10, fontSize: 16, cover: 'rounded',
+  speed: 1, volume: 0.8, eq: Array(10).fill(0),
+  showExplicit: true, crossfade: 0, autoplay: true, sidebarWidth: 250,
+}
 const presets: Profile[] = [
   { id: 'focus', name: 'Focus', settings: { ...base, eq: [0, 0, 0, 1, 2, 2, 1, 0, 0, 0] } },
   { id: 'workout', name: 'Workout', settings: { ...base, accent: '#ff5722', eq: [5, 4, 2, 0, 0, 1, 2, 3, 3, 2] } },
@@ -18,9 +22,25 @@ const presets: Profile[] = [
 ]
 
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+const num = (v: unknown, d: number, lo: number, hi: number) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d
+}
 const fixSettings = (s: unknown): Settings => {
   const m = { ...base, ...((s && typeof s === 'object' ? s : {}) as Partial<Settings>) }
   if (!Array.isArray(m.eq) || m.eq.length !== 10) m.eq = Array(10).fill(0)
+  if (!['dark', 'light', 'oled'].includes(m.theme)) m.theme = 'dark'
+  if (!['compact', 'comfortable', 'spacious'].includes(m.density)) m.density = 'comfortable'
+  if (!['square', 'rounded', 'circle'].includes(m.cover)) m.cover = 'rounded'
+  if (typeof m.accent !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(m.accent)) m.accent = base.accent
+  m.radius = num(m.radius, 10, 0, 24)
+  m.fontSize = num(m.fontSize, 16, 12, 22)
+  m.speed = num(m.speed, 1, 0.5, 2)
+  m.volume = num(m.volume, 0.8, 0, 1)
+  m.crossfade = num(m.crossfade, 0, 0, 12)
+  m.sidebarWidth = num(m.sidebarWidth, 250, 200, 360)
+  m.showExplicit = m.showExplicit !== false
+  m.autoplay = m.autoplay !== false
   return m
 }
 const fixTrack = (t: any): Track | null =>
@@ -38,6 +58,7 @@ interface S {
   settings: Settings; profiles: Profile[]; activeProfile: string
   load(): Promise<void>; addFiles(f: File[]): Promise<void>; removeTrack(id: string): Promise<void>
   play(i: number, q?: Track[]): Promise<void>; playPlaylist(playlistTracks: Track[]): Promise<void>
+  autoplaySimilar(): Promise<void>
   toggle(): void; next(): void; prev(): void
   cycleRepeat(): void; toggleShuffle(): void
   createPlaylist(name: string): void; importPlaylist(name: string, tracks: Track[]): void; deletePlaylist(id: string): void
@@ -47,22 +68,31 @@ interface S {
 export const useStore = create<S>()(persist((set, get) => ({
   tracks: [], queue: [], idx: -1, playing: false, repeat: 'off', shuffle: false, error: '',
   playlists: [], settings: base, profiles: presets, activeProfile: 'focus',
-  async load() { set({ tracks: arr<Track>(await LocalFileSource.list()) }) },
-  async addFiles(f) { const t = await LocalFileSource.add(f); set(s => ({ tracks: [...(s.tracks ?? []), ...t] })) },
+  async load() {
+    try { set({ tracks: arr<Track>(await LocalFileSource.list()) }) } catch { set({ tracks: [] }) }
+  },
+  async addFiles(f) {
+    try {
+      const t = await LocalFileSource.add(f)
+      set(s => ({ tracks: [...(s.tracks ?? []), ...t] }))
+    } catch (e) { set({ error: 'Could not add files: ' + ((e as Error)?.message || 'unknown error') }) }
+  },
   async removeTrack(id) {
-    await LocalFileSource.remove(id)
+    try { await LocalFileSource.remove(id) } catch { /* ignore */ }
     set(s => ({
       tracks: (s.tracks ?? []).filter(t => t.id !== id),
       playlists: (s.playlists ?? []).map(p => ({ ...p, tracks: (p.tracks ?? []).filter(t => t.id !== id) })),
     }))
   },
   async play(i, q) {
-    const queue = q ?? get().queue ?? []; const t = queue[i]; if (!t) return
+    const queue = arr<Track>(q ?? get().queue)
+    const t = queue[i]
+    if (!t || typeof t !== 'object') return
     set({ queue, idx: i, playing: true, error: '' })
-    engine.el.playbackRate = get().settings.speed
-    engine.el.volume = get().settings.volume
     const stale = () => get().queue[get().idx]?.id !== t.id
     try {
+      engine.el.playbackRate = get().settings.speed
+      engine.el.volume = get().settings.volume
       if (t.previewUrl) {
         try {
           await engine.playUrl(t.previewUrl)
@@ -82,7 +112,7 @@ export const useStore = create<S>()(persist((set, get) => ({
       }
     } catch (e) {
       if (stale()) return
-      set({ playing: false, error: 'Could not play: ' + (e as Error).message })
+      set({ playing: false, error: 'Could not play: ' + ((e as Error)?.message || 'unknown error') })
     }
   },
   async playPlaylist(playlistTracks) {
@@ -90,13 +120,45 @@ export const useStore = create<S>()(persist((set, get) => ({
     if (!list.length) return
     await get().play(0, list)
   },
-  toggle() { const { playing } = get(); playing ? engine.el.pause() : engine.el.play(); set({ playing: !playing }) },
-  next() {
-    const { queue, idx, repeat, shuffle } = get(); if (!queue?.length) return
-    const n = shuffle ? Math.floor(Math.random() * queue.length) : idx + 1
-    if (n >= queue.length) { if (repeat === 'all') get().play(0); else set({ playing: false }) } else get().play(n)
+  async autoplaySimilar() {
+    const { queue, idx, settings } = get()
+    const last = queue[idx]
+    if (!last || last.source === 'local' || !last.artist || last.artist === 'Unknown artist') { set({ playing: false }); return }
+    try {
+      let found: Track[] = []
+      for (const q of [last.artist, last.title]) {
+        const r = await DeezerSource.search(q)
+        found = r.filter(t => !queue.some(x => x.id === t.id) && !(settings.showExplicit === false && t.explicit === true))
+        if (found.length) break
+      }
+      if (!found.length) { set({ playing: false }); return }
+      const nq = [...queue, ...found.slice(0, 10)]
+      await get().play(queue.length, nq)
+    } catch {
+      set({ playing: false })
+    }
   },
-  prev() { if (engine.el.currentTime > 3) engine.el.currentTime = 0; else get().play(Math.max(0, get().idx - 1)) },
+  toggle() {
+    const { playing, queue } = get()
+    if (!queue?.length) return
+    try { playing ? engine.el.pause() : engine.el.play().catch(() => set({ playing: false })) } catch { /* ignore */ }
+    set({ playing: !playing })
+  },
+  next() {
+    const { queue, idx, repeat, shuffle, settings } = get()
+    if (!queue?.length) return
+    const n = shuffle ? Math.floor(Math.random() * queue.length) : idx + 1
+    if (n >= queue.length) {
+      if (repeat === 'all') get().play(0)
+      else if (settings.autoplay) get().autoplaySimilar()
+      else set({ playing: false })
+    } else get().play(n)
+  },
+  prev() {
+    if (!get().queue?.length) return
+    if (engine.el.currentTime > 3) engine.el.currentTime = 0
+    else get().play(Math.max(0, get().idx - 1))
+  },
   cycleRepeat() { set(s => ({ repeat: s.repeat === 'off' ? 'all' : s.repeat === 'all' ? 'one' : 'off' })) },
   toggleShuffle() { set(s => ({ shuffle: !s.shuffle })) },
   createPlaylist(name) { set(s => ({ playlists: [...(s.playlists ?? []), { id: crypto.randomUUID(), name, tracks: [] }] })) },
@@ -112,9 +174,12 @@ export const useStore = create<S>()(persist((set, get) => ({
     set(s => ({ playlists: (s.playlists ?? []).map(p => p.id === pid ? { ...p, tracks: (p.tracks ?? []).filter(x => x.id !== tid) } : p) }))
   },
   set(p) {
-    const settings = { ...get().settings, ...p }; set({ settings })
-    if (p.speed) engine.el.playbackRate = p.speed
-    if (p.volume !== undefined) engine.el.volume = p.volume
+    const settings = fixSettings({ ...get().settings, ...p })
+    set({ settings })
+    try {
+      if (p.speed) engine.el.playbackRate = settings.speed
+      if (p.volume !== undefined) engine.el.volume = settings.volume
+    } catch { /* ignore */ }
   },
   saveProfile(name) {
     const p: Profile = { id: crypto.randomUUID(), name, settings: get().settings }
@@ -140,7 +205,8 @@ export const useStore = create<S>()(persist((set, get) => ({
 }))
 
 engine.el.addEventListener('ended', () => {
-  const s = useStore.getState(); if (s.repeat === 'one') s.play(s.idx); else s.next()
+  const s = useStore.getState()
+  if (s.repeat === 'one') s.play(s.idx); else s.next()
 })
 engine.el.addEventListener('error', () => {
   if (engine.el.src) useStore.setState({ playing: false, error: 'Stream failed to load. Try another track.' })

@@ -37,6 +37,9 @@ a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.hov:hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
 .dens-y {
   padding-top: calc(0.625rem * var(--dens, 1));
   padding-bottom: calc(0.625rem * var(--dens, 1));
